@@ -132,17 +132,15 @@ public class RecommendationService : IRecommendationService
         if (!await CanAccessUserAsync(userId))
             return new List<ScoredItem>();
 
-        take = Math.Clamp(take, 1, 50);
+        take = Math.Clamp(take, 1, ValidationLimits.MaxRecommendationsPerRequest);
 
         var now = DateTime.UtcNow;
 
-        // Cap personal history so affinity scoring stays bounded.
-        const int maxHistory = 200;
         var history = await _db.CustomerInterests
             .AsNoTracking()
             .Where(i => i.UserId == userId)
             .OrderByDescending(i => i.CreatedAt)
-            .Take(maxHistory)
+            .Take(ValidationLimits.MaxRecommendationHistory)
             .Select(i => new { i.Category, i.Type, i.CreatedAt })
             .ToListAsync();
 
@@ -189,7 +187,7 @@ public class RecommendationService : IRecommendationService
             .AsSplitQuery()
             .OrderByDescending(i => i.Stock > 0)
             .ThenBy(i => i.Name)
-            .Take(500)
+            .Take(ValidationLimits.MaxRecommendationCandidates)
             .ToListAsync();
         var hasHistory = maxAffinity > 0;
 

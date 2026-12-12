@@ -19,6 +19,13 @@ public static class ValidationLimits
     public const int MaxStock = 1_000_000;
     public const int MaxQuantityPerTransaction = 10_000;
 
+    // Upper bounds on list queries, so growing history never pulls unbounded result sets.
+    public const int MaxOrdersPerList = 200;
+    public const int MaxSalesHistory = 500;
+    public const int MaxRecommendationHistory = 200;
+    public const int MaxRecommendationCandidates = 500;
+    public const int MaxRecommendationsPerRequest = 50;
+
     public const int MinPasswordLength = 12;
     public const int MaxEmailLength = 256;
 

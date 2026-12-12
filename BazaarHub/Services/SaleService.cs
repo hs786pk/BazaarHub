@@ -114,9 +114,6 @@ public sealed class SaleService(
         if (user is null)
             return new();
 
-        // Recent window only, so history growth cannot pull an unbounded result set.
-        const int maxSales = 500;
-
         try
         {
             return await db.Sales
@@ -125,7 +122,7 @@ public sealed class SaleService(
                 .Include(s => s.Shop)
                 .Include(s => s.Item)
                 .OrderByDescending(s => s.SaleDate)
-                .Take(maxSales)
+                .Take(ValidationLimits.MaxSalesHistory)
                 .ToListAsync();
         }
         catch (DbException ex)
