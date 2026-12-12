@@ -30,17 +30,20 @@ public class RecommendationService : IRecommendationService
     private readonly ApplicationDbContext _db;
     private readonly AuthenticationStateProvider _authStateProvider;
     private readonly UserManager<ApplicationUser> _userManager;
+    private readonly TimeProvider _time;
     private readonly ILogger<RecommendationService> _logger;
 
     public RecommendationService(
         ApplicationDbContext db,
         AuthenticationStateProvider authStateProvider,
         UserManager<ApplicationUser> userManager,
+        TimeProvider time,
         ILogger<RecommendationService> logger)
     {
         _db = db;
         _authStateProvider = authStateProvider;
         _userManager = userManager;
+        _time = time;
         _logger = logger;
     }
 
@@ -96,7 +99,8 @@ public class RecommendationService : IRecommendationService
                 return;
 
             // Ignore repeats of the same action within 5 minutes.
-            var since = DateTime.UtcNow.AddMinutes(-5);
+            var now = _time.GetUtcNow().UtcDateTime;
+            var since = now.AddMinutes(-5);
             if (await _db.CustomerInterests.AnyAsync(i =>
                     i.UserId == userId && i.ItemId == itemId &&
                     i.Type == type && i.CreatedAt > since))
@@ -106,11 +110,9 @@ public class RecommendationService : IRecommendationService
             {
                 UserId = userId,
                 ItemId = itemId,
-                Category = string.IsNullOrWhiteSpace(item.Category)
-                    ? "General"
-                    : item.Category!,
+                Category = CategoryRules.OrDefault(item.Category),
                 Type = type,
-                CreatedAt = DateTime.UtcNow
+                CreatedAt = now
             });
 
             await _db.SaveChangesAsync();
@@ -134,7 +136,7 @@ public class RecommendationService : IRecommendationService
 
         take = Math.Clamp(take, 1, ValidationLimits.MaxRecommendationsPerRequest);
 
-        var now = DateTime.UtcNow;
+        var now = _time.GetUtcNow().UtcDateTime;
 
         var history = await _db.CustomerInterests
             .AsNoTracking()
@@ -193,9 +195,7 @@ public class RecommendationService : IRecommendationService
 
         var scored = items.Select(item =>
         {
-            var category = string.IsNullOrWhiteSpace(item.Category)
-                ? "General"
-                : item.Category!;
+            var category = CategoryRules.OrDefault(item.Category);
 
             var affinityScore = hasHistory
                 ? affinity.GetValueOrDefault(category) / maxAffinity

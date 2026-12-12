@@ -120,6 +120,7 @@ public sealed class ProductService : IProductService
     private readonly UserManager<ApplicationUser> _users;
     private readonly IShopAccessService _shopAccess;
     private readonly IProductImageService _images;
+    private readonly TimeProvider _time;
     private readonly ILogger<ProductService> _logger;
 
     public ProductService(
@@ -128,6 +129,7 @@ public sealed class ProductService : IProductService
         UserManager<ApplicationUser> users,
         IShopAccessService shopAccess,
         IProductImageService images,
+        TimeProvider time,
         ILogger<ProductService> logger)
     {
         _db = db;
@@ -135,6 +137,7 @@ public sealed class ProductService : IProductService
         _users = users;
         _shopAccess = shopAccess;
         _images = images;
+        _time = time;
         _logger = logger;
     }
 
@@ -304,8 +307,8 @@ public sealed class ProductService : IProductService
         if (item.Status != ProductStatus.Active)
             return false;
 
-        if (item.Name != p.Name || item.Brand != p.Brand || item.Category != p.Category ||
-            item.Subcategory != p.Subcategory || item.ShortDescription != p.ShortDescription ||
+        if (item.Name != p.Name || item.Brand != p.Brand || CategoryRules.Normalize(item.Category) != p.Category ||
+            CategoryRules.Normalize(item.Subcategory) != p.Subcategory || item.ShortDescription != p.ShortDescription ||
             item.FullDescription != p.FullDescription || item.Condition != p.Condition)
             return true;
 
@@ -655,8 +658,8 @@ public sealed class ProductService : IProductService
         p.Brand = Clean(p.Brand);
         p.ShortDescription = Clean(p.ShortDescription);
         p.FullDescription = Clean(p.FullDescription);
-        p.Category = Clean(p.Category);
-        p.Subcategory = Clean(p.Subcategory);
+        p.Category = CategoryRules.Normalize(p.Category);
+        p.Subcategory = CategoryRules.Normalize(p.Subcategory);
 
         p.Attributes = (p.Attributes ?? new())
             .Select(a => new AttributeInput { Name = a.Name?.Trim() ?? "", Value = a.Value?.Trim() ?? "" })
@@ -749,7 +752,7 @@ public sealed class ProductService : IProductService
 
     // Copies validated input onto the item. Variants are matched by SKU and
     // attributes by name, so existing rows keep their IDs.
-    private static void Apply(Item item, ProductInput p)
+    private void Apply(Item item, ProductInput p)
     {
         item.Name = p.Name;
         item.SKU = p.SKU;
@@ -765,7 +768,7 @@ public sealed class ProductService : IProductService
         item.LengthCm = p.LengthCm;
         item.WidthCm = p.WidthCm;
         item.HeightCm = p.HeightCm;
-        item.UpdatedAt = DateTime.UtcNow;
+        item.UpdatedAt = _time.GetUtcNow().UtcDateTime;
 
         foreach (var old in item.Attributes
                      .Where(a => !p.Attributes.Any(x => x.Name.Equals(a.Name, StringComparison.OrdinalIgnoreCase)))

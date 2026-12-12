@@ -211,9 +211,7 @@ public class OrderService : IOrderService
         {
             UserId = currentUser.Id,
             ItemId = item.Id,
-            Category = string.IsNullOrWhiteSpace(item.Category)
-                ? "General"
-                : item.Category!,
+            Category = CategoryRules.OrDefault(item.Category),
             Type = InteractionType.Purchase,
             CreatedAt = now
         });
