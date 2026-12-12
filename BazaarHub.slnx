@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="BazaarHub/BazaarHub.csproj" />
+  <Project Path="BazaarHub.Tests/BazaarHub.Tests.csproj" />
+</Solution>
