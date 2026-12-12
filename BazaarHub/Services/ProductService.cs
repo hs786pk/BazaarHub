@@ -1,7 +1,5 @@
 using BazaarHub.Data;
 using BazaarHub.Models;
-using Microsoft.AspNetCore.Components.Authorization;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
 namespace BazaarHub.Services;
@@ -121,8 +119,7 @@ public sealed class ProductService : IProductService
     private const int MaxCatalogPageSize = 60;
 
     private readonly ApplicationDbContext _db;
-    private readonly AuthenticationStateProvider _auth;
-    private readonly UserManager<ApplicationUser> _users;
+    private readonly ICurrentUserService _currentUser;
     private readonly IShopAccessService _shopAccess;
     private readonly IProductImageService _images;
     private readonly TimeProvider _time;
@@ -130,16 +127,14 @@ public sealed class ProductService : IProductService
 
     public ProductService(
         ApplicationDbContext db,
-        AuthenticationStateProvider auth,
-        UserManager<ApplicationUser> users,
+        ICurrentUserService currentUser,
         IShopAccessService shopAccess,
         IProductImageService images,
         TimeProvider time,
         ILogger<ProductService> logger)
     {
         _db = db;
-        _auth = auth;
-        _users = users;
+        _currentUser = currentUser;
         _shopAccess = shopAccess;
         _images = images;
         _time = time;
@@ -197,10 +192,7 @@ public sealed class ProductService : IProductService
 
     private async Task<bool> CanBrowseCatalogAsync(string userId)
     {
-        var user = await CurrentAsync(userId);
-        return user is not null &&
-               (await _users.IsInRoleAsync(user, AppRoles.Customer) ||
-                await _users.IsInRoleAsync(user, AppRoles.Admin));
+        return await _currentUser.GetVerifiedInRoleAsync(userId, AppRoles.Customer, AppRoles.Admin) is not null;
     }
 
     private IQueryable<Item> CatalogQuery(string? search, string? category)
@@ -229,8 +221,8 @@ public sealed class ProductService : IProductService
 
     public async Task<List<Item>> GetMyProductsAsync(string userId)
     {
-        var user = await CurrentAsync(userId);
-        if (user is null || !await _users.IsInRoleAsync(user, AppRoles.Shopkeeper))
+        var user = await _currentUser.GetVerifiedInRoleAsync(userId, AppRoles.Shopkeeper);
+        if (user is null)
             return new();
 
         var shopIds = await _shopAccess.GetAssignedShopIdsAsync(user.Id);
@@ -263,7 +255,7 @@ public sealed class ProductService : IProductService
 
     public async Task<Item?> GetForEditAsync(string userId, int itemId)
     {
-        var user = await CurrentAsync(userId);
+        var user = await _currentUser.GetVerifiedAsync(userId);
         if (user is null)
             return null;
 
@@ -297,7 +289,7 @@ public sealed class ProductService : IProductService
 
     public async Task<ProductResult> CreateAsync(string userId, int shopId, ProductInput input)
     {
-        var user = await CurrentAsync(userId);
+        var user = await _currentUser.GetVerifiedAsync(userId);
         if (user is null)
             return Fail("You must be signed in.");
 
@@ -610,41 +602,22 @@ public sealed class ProductService : IProductService
 
     private static ProductResult Fail(string message) => new(false, message);
 
-    private async Task<ApplicationUser?> CurrentAsync(string userId)
-    {
-        var state = await _auth.GetAuthenticationStateAsync();
-        if (state.User.Identity?.IsAuthenticated != true)
-            return null;
-
-        var user = await _users.GetUserAsync(state.User);
-        if (user is null)
-            return null;
-
-        if (user.Id != userId)
-        {
-            _logger.LogWarning("Product access denied: caller {CallerId} acted as {RequestedId}.", user.Id, userId);
-            return null;
-        }
-
-        return user;
-    }
-
     private async Task<ApplicationUser?> AdminAsync(string userId)
     {
-        var user = await CurrentAsync(userId);
-        return user is not null && await _users.IsInRoleAsync(user, AppRoles.Admin) ? user : null;
+        var user = await _currentUser.GetVerifiedAsync(userId);
+        return user is not null && await _currentUser.IsInRoleAsync(user, AppRoles.Admin) ? user : null;
     }
 
     private async Task<bool> CanManageAsync(ApplicationUser user, int shopId) =>
-        await _users.IsInRoleAsync(user, AppRoles.Admin) ||
-        (await _users.IsInRoleAsync(user, AppRoles.Shopkeeper) &&
+        await _currentUser.IsInRoleAsync(user, AppRoles.Admin) ||
+        (await _currentUser.IsInRoleAsync(user, AppRoles.Shopkeeper) &&
          await _shopAccess.IsShopkeeperAssignedAsync(user.Id, shopId));
 
     // Missing and foreign products give the same answer so IDs cannot be probed.
     private async Task<(Item? Item, ProductResult? Denied)> LoadAsync(
         string userId, int itemId, bool includeChildren = false)
     {
-        var user = await CurrentAsync(userId);
+        var user = await _currentUser.GetVerifiedAsync(userId);
         if (user is null)
             return (null, Fail("You must be signed in."));
 

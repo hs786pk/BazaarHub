@@ -1,7 +1,5 @@
 using BazaarHub.Data;
 using BazaarHub.Models;
-using Microsoft.AspNetCore.Components.Authorization;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using System.Data.Common;
 
@@ -29,8 +27,7 @@ public interface ISaleService
 
 public sealed class SaleService(
     ApplicationDbContext db,
-    AuthenticationStateProvider authProvider,
-    UserManager<ApplicationUser> userManager,
+    ICurrentUserService currentUser,
     IShopAccessService shopAccess,
     IInventoryService inventory,
     TimeProvider time,
@@ -51,19 +48,8 @@ public sealed class SaleService(
     }
 
     // Identity always comes from the server-side principal, never from the page.
-    private async Task<ApplicationUser?> GetShopkeeperAsync()
-    {
-        var authState = await authProvider.GetAuthenticationStateAsync();
-        var user = authState.User.Identity?.IsAuthenticated == true
-            ? await userManager.GetUserAsync(authState.User)
-            : null;
-
-        if (user is not null && await userManager.IsInRoleAsync(user, AppRoles.Shopkeeper))
-            return user;
-
-        logger.LogWarning("Shopkeeper access denied for user {UserId}.", user?.Id ?? "anonymous");
-        return null;
-    }
+    private Task<ApplicationUser?> GetShopkeeperAsync() =>
+        currentUser.GetCurrentInRoleAsync(AppRoles.Shopkeeper);
 
     public async Task<List<Shop>> GetMyShopsAsync()
     {
