@@ -1,4 +1,5 @@
 using BazaarHub.Data;
+using BazaarHub.Models;
 using Microsoft.EntityFrameworkCore;
 
 namespace BazaarHub.Services;
@@ -7,6 +8,7 @@ public interface IShopAccessService
 {
     Task<bool> IsShopkeeperAssignedAsync(string shopkeeperId, int shopId);
     Task<List<int>> GetAssignedShopIdsAsync(string shopkeeperId);
+    Task<List<Shop>> GetAssignedShopsAsync(string shopkeeperId);
 }
 
 /// <summary>
@@ -41,6 +43,22 @@ public sealed class ShopAccessService : IShopAccessService
             .AsNoTracking()
             .Where(a => a.ShopkeeperId == shopkeeperId)
             .Select(a => a.ShopId)
+            .ToListAsync();
+    }
+
+    public async Task<List<Shop>> GetAssignedShopsAsync(string shopkeeperId)
+    {
+        if (string.IsNullOrWhiteSpace(shopkeeperId))
+            return new();
+
+        var ids = await GetAssignedShopIdsAsync(shopkeeperId);
+        if (ids.Count == 0)
+            return new();
+
+        return await _db.Shops
+            .AsNoTracking()
+            .Where(s => ids.Contains(s.Id))
+            .OrderBy(s => s.Name)
             .ToListAsync();
     }
 }

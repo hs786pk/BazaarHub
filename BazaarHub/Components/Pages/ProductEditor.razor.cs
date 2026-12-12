@@ -4,7 +4,6 @@ using BazaarHub.Services;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Forms;
-using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 
 namespace BazaarHub.Components.Pages
@@ -16,7 +15,6 @@ namespace BazaarHub.Components.Pages
         [Inject] private AuthenticationStateProvider AuthProvider { get; set; } = default!;
         [Inject] private IProductService Products { get; set; } = default!;
         [Inject] private IShopAccessService ShopAccess { get; set; } = default!;
-        [Inject] private ApplicationDbContext Db { get; set; } = default!;
         [Inject] private NavigationManager Nav { get; set; } = default!;
 
         private string userId = string.Empty;
@@ -77,13 +75,7 @@ namespace BazaarHub.Components.Pages
 
         private async Task LoadShops()
         {
-            var ids = await ShopAccess.GetAssignedShopIdsAsync(userId);
-            shops = ids.Count == 0
-                ? new()
-                : await Db.Shops.AsNoTracking()
-                    .Where(s => ids.Contains(s.Id))
-                    .OrderBy(s => s.Name)
-                    .ToListAsync();
+            shops = await ShopAccess.GetAssignedShopsAsync(userId);
 
             if (shops.Count == 1)
                 shopId = shops[0].Id;
@@ -115,9 +107,9 @@ namespace BazaarHub.Components.Pages
                 if (current is null)
                 {
                     var created = await Products.CreateAsync(userId, shopId, input);
-                    if (created.Ok && created.Value is not null)
+                    if (created.Ok && created.Item is not null)
                     {
-                        Nav.NavigateTo($"/shopkeeper/products/{created.Value.Id}");
+                        Nav.NavigateTo($"/shopkeeper/products/{created.Item.Id}");
                         return;
                     }
 
@@ -141,15 +133,15 @@ namespace BazaarHub.Components.Pages
             }
         }
 
-        private async Task SubmitForApproval()
+        private async Task Submit()
         {
             if (busy || current is null) return;
             busy = true;
             try
             {
                 var result = await Products.SubmitForApprovalAsync(userId, current.Id);
-                // Refresh status only, so unsaved form edits are not discarded.
-                await Reload(resetForm: false);
+                if (result.Ok)
+                    await Reload(resetForm: false);
                 Show(result);
             }
             catch (Exception)
@@ -162,55 +154,51 @@ namespace BazaarHub.Components.Pages
             }
         }
 
-        private async Task Upload(InputFileChangeEventArgs e)
+        private async Task OnImagesSelected(InputFileChangeEventArgs e)
         {
             if (busy || current is null) return;
             busy = true;
-
-            var uploaded = 0;
-            string? error = null;
             try
             {
-                foreach (var file in e.GetMultipleFiles(ProductLimits.MaxImagesPerProduct))
+                var uploaded = 0;
+                string? error = null;
+
+                foreach (var file in e.GetMultipleFiles(10))
                 {
                     if (file.Size > ValidationLimits.MaxImageBytes)
                     {
                         error = $"{file.Name} is larger than {ValidationLimits.MaxImageBytes / 1024 / 1024} MB.";
-                        continue;
+                        break;
                     }
 
                     await using var stream = file.OpenReadStream(ValidationLimits.MaxImageBytes);
                     var result = await Products.AddImageAsync(userId, current.Id, stream);
-                    if (result.Ok) uploaded++;
-                    else error = result.Message;
+                    if (!result.Ok)
+                    {
+                        error = result.Message;
+                        break;
+                    }
+                    uploaded++;
                 }
-            }
-            catch (IOException)
-            {
-                error = "The upload was interrupted or too large. Please try again.";
+
+                await Reload(resetForm: false);
+
+                if (error is not null)
+                    Fail(error);
+                else if (uploaded > 0)
+                    Show(new ProductResult(true, $"{uploaded} image(s) uploaded."));
             }
             catch (Exception)
             {
-                error = "We could not upload the image. Please try again.";
+                Fail("We could not upload the image(s). Please try again.");
             }
             finally
             {
                 busy = false;
             }
-
-            await Reload(resetForm: false);
-
-            if (error is not null) Fail(uploaded > 0 ? $"{uploaded} uploaded. {error}" : error);
-            else Show(new Result<Item>(true, $"{uploaded} image(s) uploaded."));
         }
 
-        private Task MakePrimary(int imageId) =>
-            ImageAction(() => Products.SetPrimaryImageAsync(userId, current!.Id, imageId));
-
-        private Task DeleteImage(int imageId) =>
-            ImageAction(() => Products.DeleteImageAsync(userId, imageId));
-
-        private async Task ImageAction(Func<Task<Result<Item>>> action)
+        private async Task ImageAction(Func<Task<ProductResult>> action)
         {
             if (busy || current is null) return;
             busy = true;
@@ -237,7 +225,7 @@ namespace BazaarHub.Components.Pages
 
         private static string ImageUrl(ProductImage i) => ProductImageService.UrlFor(i.ThumbnailPath);
 
-        private void Show(Result<Item> result)
+        private void Show(ProductResult result)
         {
             message = result.Message;
             messageIsError = !result.Ok;
