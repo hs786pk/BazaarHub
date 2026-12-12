@@ -8,6 +8,9 @@ namespace BazaarHub.Services;
 
 public sealed record ProductResult(bool Ok, string Message, Item? Item = null);
 
+/// <summary>One page of the storefront. <c>Page</c> is the page actually returned (after clamping).</summary>
+public sealed record CatalogPage(List<Item> Items, int Total, int Page);
+
 public sealed class AttributeInput
 {
     public string Name { get; set; } = "";
@@ -86,7 +89,8 @@ public sealed class ProductInput
 
 public interface IProductService
 {
-    Task<List<Item>> GetCatalogAsync(string userId);
+    Task<CatalogPage> GetCatalogPageAsync(string userId, string? search, string? category, int page, int pageSize);
+    Task<List<string>> GetCatalogCategoriesAsync(string userId);
 
     Task<List<Item>> GetMyProductsAsync(string userId);
     Task<List<Item>> GetShopProductsAsync(string adminId, int shopId);
@@ -114,6 +118,7 @@ public sealed class ProductService : IProductService
     private const int FullDescriptionMaxLength = 5000;
     private const int MaxAttributes = 50;
     private const int MaxVariants = 100;
+    private const int MaxCatalogPageSize = 60;
 
     private readonly ApplicationDbContext _db;
     private readonly AuthenticationStateProvider _auth;
@@ -142,29 +147,86 @@ public sealed class ProductService : IProductService
     }
 
     // ---- Queries ---------------------------------------------------------
-    // Customer storefront: approved, active products only.
-    public async Task<List<Item>> GetCatalogAsync(string userId)
+    // Customer storefront: approved, active products only. Filtering and paging
+    // run in the database, so only one page of rows is ever loaded.
+    public async Task<CatalogPage> GetCatalogPageAsync(
+        string userId, string? search, string? category, int page, int pageSize)
     {
-        var user = await CurrentAsync(userId);
-        if (user is null ||
-            !(await _users.IsInRoleAsync(user, AppRoles.Customer) ||
-              await _users.IsInRoleAsync(user, AppRoles.Admin)))
-            return new();
+        if (!await CanBrowseCatalogAsync(userId))
+            return new(new(), 0, 1);
 
-        // Soft cap keeps the buyer page responsive as inventory grows.
-        const int maxCatalogItems = 1000;
+        var query = CatalogQuery(search, category);
+        var total = await query.CountAsync();
 
-        return await _db.Items
-            .AsNoTracking()
-            .Where(i => i.Status == ProductStatus.Active)
+        pageSize = Math.Clamp(pageSize, 1, MaxCatalogPageSize);
+        var lastPage = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
+        page = Math.Clamp(page, 1, lastPage);
+
+        var items = await query
             .Include(i => i.Images.Where(p => p.IsPrimary))
             .Include(i => i.Variants.Where(v => v.IsActive))
             .Include(i => i.Attributes)
             .AsSplitQuery()
             .OrderBy(i => i.Name)
-            .Take(maxCatalogItems)
+            .ThenBy(i => i.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
             .ToListAsync();
+
+        return new(items, total, page);
     }
+
+    public async Task<List<string>> GetCatalogCategoriesAsync(string userId)
+    {
+        if (!await CanBrowseCatalogAsync(userId))
+            return new();
+
+        var raw = await _db.Items
+            .AsNoTracking()
+            .Where(i => i.Status == ProductStatus.Active)
+            .Select(i => i.Category)
+            .Distinct()
+            .ToListAsync();
+
+        return raw
+            .Select(CategoryRules.OrDefault)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(c => c)
+            .ToList();
+    }
+
+    private async Task<bool> CanBrowseCatalogAsync(string userId)
+    {
+        var user = await CurrentAsync(userId);
+        return user is not null &&
+               (await _users.IsInRoleAsync(user, AppRoles.Customer) ||
+                await _users.IsInRoleAsync(user, AppRoles.Admin));
+    }
+
+    private IQueryable<Item> CatalogQuery(string? search, string? category)
+    {
+        var query = _db.Items
+            .AsNoTracking()
+            .Where(i => i.Status == ProductStatus.Active);
+
+        var term = search?.Trim();
+        if (!string.IsNullOrEmpty(term))
+        {
+            if (term.Length > ValidationLimits.ItemNameMaxLength)
+                term = term[..ValidationLimits.ItemNameMaxLength];
+
+            query = query.Where(i => i.Name.Contains(term));
+        }
+
+        var cat = CategoryRules.Normalize(category);
+        if (cat == CategoryRules.Default)
+            query = query.Where(i => i.Category == null || i.Category == "" || i.Category == cat);
+        else if (cat is not null)
+            query = query.Where(i => i.Category == cat);
+
+        return query;
+    }
+
     public async Task<List<Item>> GetMyProductsAsync(string userId)
     {
         var user = await CurrentAsync(userId);

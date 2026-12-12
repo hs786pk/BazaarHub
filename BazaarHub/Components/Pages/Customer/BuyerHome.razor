@@ -11,8 +11,8 @@
 </header>
 
 <div class="finder">
-    <input placeholder="Find a product" @bind="search" @bind:event="oninput" />
-    <select @bind="selectedCategory">
+    <input placeholder="Find a product" @bind="search" @bind:after="ApplyFilters" />
+    <select @bind="selectedCategory" @bind:after="ApplyFilters" disabled="@busy">
         <option value="">All categories</option>
         @foreach (var c in categories)
         {
@@ -47,7 +47,7 @@
         <h2>Everything on the floor</h2>
         <a href="/buyer/orders">My orders</a>
     </div>
-    @if (filtered.Count == 0)
+    @if (items.Count == 0)
     {
         <p class="text-muted">Nothing matches.</p>
     }
@@ -59,5 +59,14 @@
                 <BuyerItemPiece Item="piece.Item" Reason="piece.Reason" Index="piece.Index" Busy="busy" OnView="RecordView" OnSave="RecordSave" OnBuy="PlaceOrder" />
             }
         </div>
+
+        @if (TotalPages > 1)
+        {
+            <nav style="display:flex; gap:1rem; align-items:center; justify-content:center; margin-top:1.5rem;">
+                <button class="btn btn-outline-secondary" disabled="@(busy || page <= 1)" @onclick="() => GoToPage(page - 1)">Previous</button>
+                <span>Page @page of @TotalPages</span>
+                <button class="btn btn-outline-secondary" disabled="@(busy || page >= TotalPages)" @onclick="() => GoToPage(page + 1)">Next</button>
+            </nav>
+        }
     }
 </section>

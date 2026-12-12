@@ -14,7 +14,7 @@
     }
     <h3>@Item.Name</h3>
     <p class="meta">
-        @(Item.Brand is null ? "" : Item.Brand + " · ")@(Item.Category ?? "General")@(Item.Subcategory is null ? "" : " / " + Item.Subcategory)@(Item.Condition == ProductCondition.Used ? " · Used" : "")
+        @(Item.Brand is null ? "" : Item.Brand + " · ")@CategoryRules.OrDefault(Item.Category)@(Item.Subcategory is null ? "" : " / " + Item.Subcategory)@(Item.Condition == ProductCondition.Used ? " · Used" : "")
     </p>
     @if (!string.IsNullOrWhiteSpace(Item.ShortDescription))
     {

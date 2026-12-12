@@ -8,6 +8,8 @@ namespace BazaarHub.Components.Pages.Customer
 {
     public partial class BuyerHome
     {
+        private const int PageSize = 24;
+
         [Inject] private AuthenticationStateProvider AuthProvider { get; set; } = default!;
         [Inject] private IRecommendationService Recommender { get; set; } = default!;
         [Inject] private IOrderService Orders { get; set; } = default!;
@@ -20,44 +22,72 @@ namespace BazaarHub.Components.Pages.Customer
         private bool messageIsError;
         private bool busy;
 
-        private List<Item> allItems = new();
+        private List<Item> items = new();
         private List<string> categories = new();
         private List<ScoredItem> recommended = new();
+        private int page = 1;
+        private int totalItems;
 
-        private IEnumerable<Item> FilteredQuery =>
-            allItems.Where(i =>
-                (string.IsNullOrWhiteSpace(search) ||
-                    i.Name.Contains(search, StringComparison.OrdinalIgnoreCase)) &&
-                (string.IsNullOrEmpty(selectedCategory) ||
-                    string.Equals(i.Category ?? "General", selectedCategory, StringComparison.OrdinalIgnoreCase)));
-
-        private List<Item> filtered => FilteredQuery.ToList();
+        private int TotalPages => Math.Max(1, (int)Math.Ceiling(totalItems / (double)PageSize));
 
         private List<CatalogPiece> RecommendedPieces =>
             recommended.Select((r, i) => new CatalogPiece(r.Item, r.Reason, i + 1)).ToList();
 
         private List<CatalogPiece> FloorPieces =>
-            filtered.Select((item, i) => new CatalogPiece(item, null, i + 1)).ToList();
+            items.Select((item, i) => new CatalogPiece(item, null, (page - 1) * PageSize + i + 1)).ToList();
 
         protected override async Task OnInitializedAsync()
         {
             var state = await AuthProvider.GetAuthenticationStateAsync();
             userId = state.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
 
-            await ReloadItems();
+            categories = await Products.GetCatalogCategoriesAsync(userId);
+            await LoadCatalog();
             await LoadRecommendations();
         }
 
-        private async Task ReloadItems()
+        // Filtering and paging happen in the database; this loads the current page.
+        private async Task LoadCatalog()
         {
-            allItems = await Products.GetCatalogAsync(userId);
-
-            categories = allItems
-                .Select(i => i.Category ?? "General")
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(c => c)
-                .ToList();
+            var result = await Products.GetCatalogPageAsync(userId, search, selectedCategory, page, PageSize);
+            items = result.Items;
+            totalItems = result.Total;
+            page = result.Page;
         }
+
+        // The page shares one DbContext, so only one query may run at a time.
+        private async Task ApplyFilters()
+        {
+            if (busy) return;
+
+            busy = true;
+            try
+            {
+                page = 1;
+                await LoadCatalog();
+            }
+            finally
+            {
+                busy = false;
+            }
+        }
+
+        private async Task GoToPage(int target)
+        {
+            if (busy || target < 1 || target > TotalPages) return;
+
+            busy = true;
+            try
+            {
+                page = target;
+                await LoadCatalog();
+            }
+            finally
+            {
+                busy = false;
+            }
+        }
+
         private async Task LoadRecommendations()
         {
             recommended = await Recommender.GetRecommendationsAsync(userId, 8);
@@ -109,7 +139,7 @@ namespace BazaarHub.Components.Pages.Customer
                 message = result.Message;
                 messageIsError = !result.Ok;
 
-                await ReloadItems();
+                await LoadCatalog();
                 await LoadRecommendations();
             }
             catch (Exception)
