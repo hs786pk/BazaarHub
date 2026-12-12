@@ -5,16 +5,14 @@ using System.Data.Common;
 
 namespace BazaarHub.Services;
 
-public sealed record OrderResult(bool Ok, string Message, Order? Order = null);
-
 public interface IOrderService
 {
-    Task<OrderResult> PlaceAsync(string customerId, int itemId, int quantity = 1, int? variantId = null);
+    Task<Result<Order>> PlaceAsync(string customerId, int itemId, int quantity = 1, int? variantId = null);
     Task<List<Order>> GetForCustomerAsync(string customerId);
     Task<List<Order>> GetForShopkeeperAsync(string shopkeeperId);
-    Task<OrderResult> FulfillAsync(string shopkeeperId, int orderId);
-    Task<OrderResult> CancelByShopkeeperAsync(string shopkeeperId, int orderId);
-    Task<OrderResult> CancelByCustomerAsync(string customerId, int orderId);
+    Task<Result<Order>> FulfillAsync(string shopkeeperId, int orderId);
+    Task<Result<Order>> CancelByShopkeeperAsync(string shopkeeperId, int orderId);
+    Task<Result<Order>> CancelByCustomerAsync(string customerId, int orderId);
 }
 
 public class OrderService : IOrderService
@@ -42,7 +40,7 @@ public class OrderService : IOrderService
         _logger = logger;
     }
 
-    public async Task<OrderResult> PlaceAsync(
+    public async Task<Result<Order>> PlaceAsync(
         string customerId,
         int itemId,
         int quantity = 1,
@@ -55,7 +53,7 @@ public class OrderService : IOrderService
             if (result.Ok)
                 _logger.LogInformation(
                     "Order {OrderId} placed by {CustomerId}: item {ItemId} variant {VariantId} x {Quantity}.",
-                    result.Order?.Id, customerId, itemId, variantId, quantity);
+                    result.Value?.Id, customerId, itemId, variantId, quantity);
 
             return result;
         }
@@ -69,7 +67,7 @@ public class OrderService : IOrderService
         }
     }
 
-    private async Task<OrderResult> PlaceCoreAsync(
+    private async Task<Result<Order>> PlaceCoreAsync(
         string customerId,
         int itemId,
         int quantity,
@@ -97,15 +95,12 @@ public class OrderService : IOrderService
         if (item is null)
             return new(false, "That product no longer exists.");
 
-        // Only approved, active products can be ordered.
         if (item.Status != ProductStatus.Active)
             return new(false, "That product is not available.");
 
         if (item.ShopId <= 0)
             return new(false, "Invalid product shop.");
 
-        // The variant must belong to this product and be active.
-        // Products that have variants cannot be bought without choosing one.
         ProductVariant? variant = null;
         if (variantId is not null)
         {
@@ -130,7 +125,6 @@ public class OrderService : IOrderService
         if (priceCheck == PriceCheck.TotalOverflow)
             return new(false, "The order total is invalid.");
 
-        // Atomic stock deduction prevents overselling.
         if (!await _inventory.TryTakeAsync(
                 itemId, item.ShopId, variant?.Id, quantity, requireActiveProduct: true))
         {
@@ -179,6 +173,7 @@ public class OrderService : IOrderService
             $"Order placed: {quantity} x {item.Name}{(label is null ? "" : $" ({label})")} = Rs. {order.TotalPrice:N0}.",
             order);
     }
+
     public async Task<List<Order>> GetForCustomerAsync(string customerId)
     {
         var currentUser = await _currentUser.GetVerifiedInRoleAsync(customerId, AppRoles.Customer, AppRoles.Admin);
@@ -217,40 +212,16 @@ public class OrderService : IOrderService
             .ToListAsync();
     }
 
-    public async Task<OrderResult> FulfillAsync(
-        string shopkeeperId,
-        int orderId)
-    {
-        return await SetStatusAsync(
-            shopkeeperId,
-            null,
-            orderId,
-            OrderStatus.Fulfilled);
-    }
+    public Task<Result<Order>> FulfillAsync(string shopkeeperId, int orderId) =>
+        SetStatusAsync(shopkeeperId, null, orderId, OrderStatus.Fulfilled);
 
-    public async Task<OrderResult> CancelByShopkeeperAsync(
-        string shopkeeperId,
-        int orderId)
-    {
-        return await SetStatusAsync(
-            shopkeeperId,
-            null,
-            orderId,
-            OrderStatus.Cancelled);
-    }
+    public Task<Result<Order>> CancelByShopkeeperAsync(string shopkeeperId, int orderId) =>
+        SetStatusAsync(shopkeeperId, null, orderId, OrderStatus.Cancelled);
 
-    public async Task<OrderResult> CancelByCustomerAsync(
-        string customerId,
-        int orderId)
-    {
-        return await SetStatusAsync(
-            null,
-            customerId,
-            orderId,
-            OrderStatus.Cancelled);
-    }
+    public Task<Result<Order>> CancelByCustomerAsync(string customerId, int orderId) =>
+        SetStatusAsync(null, customerId, orderId, OrderStatus.Cancelled);
 
-    private async Task<OrderResult> SetStatusAsync(
+    private async Task<Result<Order>> SetStatusAsync(
         string? shopkeeperId,
         string? customerId,
         int orderId,
@@ -258,8 +229,7 @@ public class OrderService : IOrderService
     {
         try
         {
-            var result = await SetStatusCoreAsync(
-                shopkeeperId, customerId, orderId, next);
+            var result = await SetStatusCoreAsync(shopkeeperId, customerId, orderId, next);
 
             if (result.Ok)
                 _logger.LogInformation(
@@ -278,7 +248,7 @@ public class OrderService : IOrderService
         }
     }
 
-    private async Task<OrderResult> SetStatusCoreAsync(
+    private async Task<Result<Order>> SetStatusCoreAsync(
         string? shopkeeperId,
         string? customerId,
         int orderId,
@@ -316,9 +286,7 @@ public class OrderService : IOrderService
         if (order.Quantity < 1 ||
             order.Quantity > ValidationLimits.MaxQuantityPerTransaction)
         {
-            return new(
-                false,
-                "This order has an invalid quantity and cannot be updated.");
+            return new(false, "This order has an invalid quantity and cannot be updated.");
         }
 
         if (customerId != null && order.CustomerId != currentUser.Id)
@@ -332,8 +300,7 @@ public class OrderService : IOrderService
 
         if (shopkeeperId != null)
         {
-            var allowed = await _shopAccess.IsShopkeeperAssignedAsync(
-                currentUser.Id, order.ShopId);
+            var allowed = await _shopAccess.IsShopkeeperAssignedAsync(currentUser.Id, order.ShopId);
 
             if (!allowed)
             {
@@ -348,39 +315,27 @@ public class OrderService : IOrderService
         if (order.Status != OrderStatus.Placed)
             return new(false, $"This order is already {order.Status}.");
 
-        // Only one caller can change a placed order.
         var updated = await _db.Orders
-            .Where(o =>
-                o.Id == orderId &&
-                o.Status == OrderStatus.Placed)
-            .ExecuteUpdateAsync(s =>
-                s.SetProperty(o => o.Status, next));
+            .Where(o => o.Id == orderId && o.Status == OrderStatus.Placed)
+            .ExecuteUpdateAsync(s => s.SetProperty(o => o.Status, next));
 
         if (updated == 0)
             return new(false, "This order was just updated.");
 
         if (next == OrderStatus.Cancelled)
         {
-            // Restore stock to the original variant (or product) in its original shop.
-            if (!await _inventory.RestoreAsync(
-                    order.ItemId, order.ShopId, order.VariantId, order.Quantity))
+            if (!await _inventory.RestoreAsync(order.ItemId, order.ShopId, order.VariantId, order.Quantity))
             {
-                // The transaction will roll back the status update too.
-                return new(
-                    false,
-                    "Unable to restore product stock. The order was not cancelled.");
+                return new(false, "Unable to restore product stock. The order was not cancelled.");
             }
         }
 
         await tx.CommitAsync();
 
-        var verb = next == OrderStatus.Fulfilled
-            ? "fulfilled"
-            : "cancelled";
+        var verb = next == OrderStatus.Fulfilled ? "fulfilled" : "cancelled";
 
         return new(
             true,
-            $"Order #{order.Id} {verb}. Stock was " +
-            $"{(next == OrderStatus.Cancelled ? "restored" : "left as is")}.");
+            $"Order #{order.Id} {verb}. Stock was {(next == OrderStatus.Cancelled ? "restored" : "left as is")}.");
     }
 }

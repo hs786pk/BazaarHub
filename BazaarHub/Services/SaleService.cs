@@ -5,12 +5,10 @@ using System.Data.Common;
 
 namespace BazaarHub.Services;
 
-public sealed record SaleResult(bool Ok, string Message, Sale? Sale = null);
-
 public interface ISaleService
 {
     /// <summary>Records a counter sale for the signed-in shopkeeper.</summary>
-    Task<SaleResult> RecordAsync(int shopId, int itemId, int? variantId, int quantity);
+    Task<Result<Sale>> RecordAsync(int shopId, int itemId, int? variantId, int quantity);
 
     /// <summary>Shops the signed-in shopkeeper is assigned to.</summary>
     Task<List<Shop>> GetMyShopsAsync();
@@ -33,7 +31,7 @@ public sealed class SaleService(
     TimeProvider time,
     ILogger<SaleService> logger) : ISaleService
 {
-    public async Task<SaleResult> RecordAsync(int shopId, int itemId, int? variantId, int quantity)
+    public async Task<Result<Sale>> RecordAsync(int shopId, int itemId, int? variantId, int quantity)
     {
         try
         {
@@ -47,7 +45,6 @@ public sealed class SaleService(
         }
     }
 
-    // Identity always comes from the server-side principal, never from the page.
     private Task<ApplicationUser?> GetShopkeeperAsync() =>
         currentUser.GetCurrentInRoleAsync(AppRoles.Shopkeeper);
 
@@ -87,7 +84,6 @@ public sealed class SaleService(
         if (user is null || !await shopAccess.IsShopkeeperAssignedAsync(user.Id, shopId))
             return new();
 
-        // The item must belong to the shop the caller is assigned to.
         return await db.ProductVariants
             .AsNoTracking()
             .Where(v => v.ItemId == itemId && v.Item.ShopId == shopId && v.IsActive)
@@ -119,7 +115,7 @@ public sealed class SaleService(
         }
     }
 
-    private async Task<SaleResult> RecordCoreAsync(int shopId, int itemId, int? variantId, int quantity)
+    private async Task<Result<Sale>> RecordCoreAsync(int shopId, int itemId, int? variantId, int quantity)
     {
         var user = await GetShopkeeperAsync();
         if (user is null)
@@ -146,7 +142,6 @@ public sealed class SaleService(
         if (item is null)
             return new(false, "The selected item does not belong to this shop.");
 
-        // Products with active variants cannot be sold without choosing one.
         ProductVariant? variant = null;
         if (await db.ProductVariants.AnyAsync(v => v.ItemId == itemId && v.IsActive))
         {
