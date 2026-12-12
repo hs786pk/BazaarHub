@@ -355,7 +355,6 @@ if (app.Configuration.GetValue<bool>("AdminProvisioning:Enabled"))
 // Only after KnownProxies / KnownNetworks are non-empty. Loopback is not trusted implicitly.
 if (trustForwardedHeaders)
     app.UseForwardedHeaders();
-// Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
 {
     app.UseMigrationsEndPoint();

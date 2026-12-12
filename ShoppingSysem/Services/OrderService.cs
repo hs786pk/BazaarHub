@@ -1,4 +1,3 @@
-﻿
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -12,7 +11,7 @@ public sealed record OrderResult(bool Ok, string Message, Order? Order = null);
 
 public interface IOrderService
 {
-    Task<OrderResult> PlaceAsync(string customerId, int itemId, int quantity = 1, int? variantId = null); 
+    Task<OrderResult> PlaceAsync(string customerId, int itemId, int quantity = 1, int? variantId = null);
     Task<List<Order>> GetForCustomerAsync(string customerId);
     Task<List<Order>> GetForShopkeeperAsync(string shopkeeperId);
     Task<OrderResult> FulfillAsync(string shopkeeperId, int orderId);
@@ -535,9 +534,8 @@ public class OrderService : IOrderService
 
         if (next == OrderStatus.Cancelled)
         {
-            // Restore stock only to the original item's original shop.
-            // Also prevent integer overflow.
-            // Restore stock to the variant if the order had one, otherwise to the product.
+            // Restore stock only to the original item's original shop: to the variant
+            // if the order had one, otherwise to the product.
             // Also prevent integer overflow.
             var restored = order.VariantId is { } variantId
                 ? await _db.ProductVariants

@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using ShoppingSysem.Data;
@@ -453,7 +453,6 @@ public sealed class ProductService : IProductService
                 ? new ProductResult(true, "Primary image updated.")
                 : Fail("Unable to set the primary image."));
     }
-    // Image changes on a live product by a shopkeeper send it back for review.
     // A shopkeeper changing images on a live product sends it back for review.
     // The status is saved BEFORE the image changes, so a failed save stops the
     // change instead of leaving an Active product with unreviewed images.
