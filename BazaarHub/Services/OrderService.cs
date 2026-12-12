@@ -26,6 +26,7 @@ public class OrderService : IOrderService
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly IShopAccessService _shopAccess;
     private readonly IInventoryService _inventory;
+    private readonly TimeProvider _time;
     private readonly ILogger<OrderService> _logger;
 
     public OrderService(
@@ -34,6 +35,7 @@ public class OrderService : IOrderService
         UserManager<ApplicationUser> userManager,
         IShopAccessService shopAccess,
         IInventoryService inventory,
+        TimeProvider time,
         ILogger<OrderService> logger)
     {
         _db = db;
@@ -41,6 +43,7 @@ public class OrderService : IOrderService
         _userManager = userManager;
         _shopAccess = shopAccess;
         _inventory = inventory;
+        _time = time;
         _logger = logger;
     }
 
@@ -186,6 +189,7 @@ public class OrderService : IOrderService
         }
 
         var label = variant is null ? null : CommerceRules.VariantLabel(variant);
+        var now = _time.GetUtcNow().UtcDateTime;
 
         var order = new Order
         {
@@ -197,7 +201,7 @@ public class OrderService : IOrderService
             Quantity = quantity,
             UnitPrice = unitPrice,
             TotalPrice = totalPrice,
-            OrderedAt = DateTime.UtcNow,
+            OrderedAt = now,
             Status = OrderStatus.Placed
         };
 
@@ -211,7 +215,7 @@ public class OrderService : IOrderService
                 ? "General"
                 : item.Category!,
             Type = InteractionType.Purchase,
-            CreatedAt = DateTime.UtcNow
+            CreatedAt = now
         });
 
         await _db.SaveChangesAsync();

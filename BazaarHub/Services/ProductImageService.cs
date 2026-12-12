@@ -7,7 +7,6 @@ using SixLabors.ImageSharp.Formats.Jpeg;
 using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.Formats.Webp;
 using SixLabors.ImageSharp.Processing;
-using System.Collections.Concurrent;
 
 namespace BazaarHub.Services;
 
@@ -32,7 +31,15 @@ public sealed class ProductImageService : IProductImageService
 {
     public const string RequestPath = "/product-images";
 
-    private static readonly ConcurrentDictionary<int, SemaphoreSlim> ItemLocks = new();
+    // One gate per product, kept only while someone holds or waits for it, so the map
+    // cannot grow with every product ever touched.
+    private sealed class LockEntry
+    {
+        public readonly SemaphoreSlim Gate = new(1, 1);
+        public int Users;
+    }
+
+    private static readonly Dictionary<int, LockEntry> ItemLocks = new();
 
     private readonly ApplicationDbContext _db;
     private readonly ILogger<ProductImageService> _logger;
@@ -65,10 +72,28 @@ public sealed class ProductImageService : IProductImageService
 
     private static async Task<T> WithLockAsync<T>(int itemId, Func<Task<T>> action, CancellationToken ct = default)
     {
-        var gate = ItemLocks.GetOrAdd(itemId, _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync(ct);
-        try { return await action(); }
-        finally { gate.Release(); }
+        LockEntry entry;
+        lock (ItemLocks)
+        {
+            if (!ItemLocks.TryGetValue(itemId, out entry!))
+                ItemLocks[itemId] = entry = new LockEntry();
+            entry.Users++;
+        }
+
+        try
+        {
+            await entry.Gate.WaitAsync(ct);
+            try { return await action(); }
+            finally { entry.Gate.Release(); }
+        }
+        finally
+        {
+            lock (ItemLocks)
+            {
+                if (--entry.Users == 0)
+                    ItemLocks.Remove(itemId);
+            }
+        }
     }
 
     public Task<ImageResult> SaveAsync(int itemId, Stream content, CancellationToken ct = default) =>

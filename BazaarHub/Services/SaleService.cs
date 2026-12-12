@@ -33,6 +33,7 @@ public sealed class SaleService(
     UserManager<ApplicationUser> userManager,
     IShopAccessService shopAccess,
     IInventoryService inventory,
+    TimeProvider time,
     ILogger<SaleService> logger) : ISaleService
 {
     public async Task<SaleResult> RecordAsync(int shopId, int itemId, int? variantId, int quantity)
@@ -200,7 +201,7 @@ public sealed class SaleService(
             VariantLabel = label,
             QuantitySold = quantity,
             TotalPrice = totalPrice,
-            SaleDate = DateTime.UtcNow,
+            SaleDate = time.GetUtcNow().UtcDateTime,
             ShopkeeperId = user.Id,
             ShopId = item.ShopId
         };
