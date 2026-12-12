@@ -164,6 +164,7 @@ builder.Services.AddScoped<
     BazaarHub.Services.IRecommendationService,
     BazaarHub.Services.RecommendationService>();
 
+builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
 builder.Services.AddScoped<IInventoryService, InventoryService>();
 builder.Services.AddScoped<ISaleService, SaleService>();
 

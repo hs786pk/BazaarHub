@@ -1,7 +1,5 @@
 using BazaarHub.Data;
 using BazaarHub.Models;
-using Microsoft.AspNetCore.Components.Authorization;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 
@@ -35,23 +33,20 @@ public class RecommendationService : IRecommendationService
     };
 
     private readonly ApplicationDbContext _db;
-    private readonly AuthenticationStateProvider _authStateProvider;
-    private readonly UserManager<ApplicationUser> _userManager;
+    private readonly ICurrentUserService _currentUser;
     private readonly TimeProvider _time;
     private readonly IMemoryCache _cache;
     private readonly ILogger<RecommendationService> _logger;
 
     public RecommendationService(
         ApplicationDbContext db,
-        AuthenticationStateProvider authStateProvider,
-        UserManager<ApplicationUser> userManager,
+        ICurrentUserService currentUser,
         TimeProvider time,
         IMemoryCache cache,
         ILogger<RecommendationService> logger)
     {
         _db = db;
-        _authStateProvider = authStateProvider;
-        _userManager = userManager;
+        _currentUser = currentUser;
         _time = time;
         _cache = cache;
         _logger = logger;
@@ -78,39 +73,8 @@ public class RecommendationService : IRecommendationService
             return new PopularitySnapshot(scores, scores.Count > 0 ? scores.Values.Max() : 0);
         }))!;
 
-    private async Task<bool> CanAccessUserAsync(string userId)
-    {
-        if (string.IsNullOrWhiteSpace(userId))
-            return false;
-
-        var state = await _authStateProvider.GetAuthenticationStateAsync();
-
-        if (state.User.Identity?.IsAuthenticated != true)
-            return false;
-
-        var currentUser = await _userManager.GetUserAsync(state.User);
-
-        if (currentUser is null)
-            return false;
-
-        if (currentUser.Id != userId)
-        {
-            _logger.LogWarning(
-                "Recommendation access denied: caller {CallerId} requested user {RequestedId}.",
-                currentUser.Id,
-                userId);
-            return false;
-        }
-
-        if (await _userManager.IsInRoleAsync(currentUser, AppRoles.Customer)
-            || await _userManager.IsInRoleAsync(currentUser, AppRoles.Admin))
-            return true;
-
-        _logger.LogWarning(
-            "Recommendation access denied: user {UserId} lacks Customer/Admin role.",
-            currentUser.Id);
-        return false;
-    }
+    private async Task<bool> CanAccessUserAsync(string userId) =>
+        await _currentUser.GetVerifiedInRoleAsync(userId, AppRoles.Customer, AppRoles.Admin) is not null;
 
     public async Task RecordAsync(string userId, int itemId, InteractionType type)
     {

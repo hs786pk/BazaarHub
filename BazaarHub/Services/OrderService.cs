@@ -1,7 +1,5 @@
 using BazaarHub.Data;
 using BazaarHub.Models;
-using Microsoft.AspNetCore.Components.Authorization;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using System.Data.Common;
 
@@ -22,8 +20,7 @@ public interface IOrderService
 public class OrderService : IOrderService
 {
     private readonly ApplicationDbContext _db;
-    private readonly AuthenticationStateProvider _authenticationStateProvider;
-    private readonly UserManager<ApplicationUser> _userManager;
+    private readonly ICurrentUserService _currentUser;
     private readonly IShopAccessService _shopAccess;
     private readonly IInventoryService _inventory;
     private readonly TimeProvider _time;
@@ -31,39 +28,18 @@ public class OrderService : IOrderService
 
     public OrderService(
         ApplicationDbContext db,
-        AuthenticationStateProvider authenticationStateProvider,
-        UserManager<ApplicationUser> userManager,
+        ICurrentUserService currentUser,
         IShopAccessService shopAccess,
         IInventoryService inventory,
         TimeProvider time,
         ILogger<OrderService> logger)
     {
         _db = db;
-        _authenticationStateProvider = authenticationStateProvider;
-        _userManager = userManager;
+        _currentUser = currentUser;
         _shopAccess = shopAccess;
         _inventory = inventory;
         _time = time;
         _logger = logger;
-    }
-
-    // Always establish identity from the authenticated server-side principal.
-    private async Task<ApplicationUser?> GetCurrentUserAsync()
-    {
-        var authState =
-            await _authenticationStateProvider.GetAuthenticationStateAsync();
-
-        if (authState.User.Identity?.IsAuthenticated != true)
-            return null;
-
-        return await _userManager.GetUserAsync(authState.User);
-    }
-
-    private async Task<bool> HasRoleAsync(
-        ApplicationUser user,
-        string role)
-    {
-        return await _userManager.IsInRoleAsync(user, role);
     }
 
     public async Task<OrderResult> PlaceAsync(
@@ -99,30 +75,9 @@ public class OrderService : IOrderService
         int quantity,
         int? variantId)
     {
-        var currentUser = await GetCurrentUserAsync();
-        if (currentUser == null)
-            return new(false, "You must be signed in.");
-
-        // Never trust the customer ID supplied by the component.
-        if (currentUser.Id != customerId)
-        {
-            _logger.LogWarning(
-                "Order placement denied: caller {CallerId} tried to act as {RequestedId}.",
-                currentUser.Id,
-                customerId);
-            return new(false, "Unauthorized order request.");
-        }
-
-        var isCustomer = await HasRoleAsync(currentUser, AppRoles.Customer);
-        var isAdmin = await HasRoleAsync(currentUser, AppRoles.Admin);
-
-        if (!isCustomer && !isAdmin)
-        {
-            _logger.LogWarning(
-                "Order placement denied: user {UserId} lacks Customer/Admin role.",
-                currentUser.Id);
+        var currentUser = await _currentUser.GetVerifiedInRoleAsync(customerId, AppRoles.Customer, AppRoles.Admin);
+        if (currentUser is null)
             return new(false, "You are not authorized to place orders.");
-        }
 
         if (itemId <= 0)
             return new(false, "Invalid product.");
@@ -226,30 +181,9 @@ public class OrderService : IOrderService
     }
     public async Task<List<Order>> GetForCustomerAsync(string customerId)
     {
-        var currentUser = await GetCurrentUserAsync();
-
-        if (currentUser == null || currentUser.Id != customerId)
-        {
-            if (currentUser is not null)
-            {
-                _logger.LogWarning(
-                    "Customer order list denied: caller {CallerId} requested {RequestedId}.",
-                    currentUser.Id,
-                    customerId);
-            }
+        var currentUser = await _currentUser.GetVerifiedInRoleAsync(customerId, AppRoles.Customer, AppRoles.Admin);
+        if (currentUser is null)
             return new();
-        }
-
-        var isCustomer = await HasRoleAsync(currentUser, AppRoles.Customer);
-        var isAdmin = await HasRoleAsync(currentUser, AppRoles.Admin);
-
-        if (!isCustomer && !isAdmin)
-        {
-            _logger.LogWarning(
-                "Customer order list denied: user {UserId} lacks Customer/Admin role.",
-                currentUser.Id);
-            return new();
-        }
 
         return await _db.Orders
             .AsNoTracking()
@@ -263,27 +197,9 @@ public class OrderService : IOrderService
 
     public async Task<List<Order>> GetForShopkeeperAsync(string shopkeeperId)
     {
-        var currentUser = await GetCurrentUserAsync();
-
-        if (currentUser == null || currentUser.Id != shopkeeperId)
-        {
-            if (currentUser is not null)
-            {
-                _logger.LogWarning(
-                    "Shopkeeper order list denied: caller {CallerId} requested {RequestedId}.",
-                    currentUser.Id,
-                    shopkeeperId);
-            }
+        var currentUser = await _currentUser.GetVerifiedInRoleAsync(shopkeeperId, AppRoles.Shopkeeper);
+        if (currentUser is null)
             return new();
-        }
-
-        if (!await HasRoleAsync(currentUser, AppRoles.Shopkeeper))
-        {
-            _logger.LogWarning(
-                "Shopkeeper order list denied: user {UserId} is not a Shopkeeper.",
-                currentUser.Id);
-            return new();
-        }
 
         var shopIds = await _shopAccess.GetAssignedShopIdsAsync(currentUser.Id);
 
@@ -370,55 +286,19 @@ public class OrderService : IOrderService
     {
         if (orderId <= 0) return new(false, "Invalid order.");
 
-        var currentUser = await GetCurrentUserAsync();
-
-        if (currentUser == null)
-            return new(false, "You must be signed in.");
+        ApplicationUser? currentUser;
 
         if (shopkeeperId != null)
         {
-            if (currentUser.Id != shopkeeperId)
-            {
-                _logger.LogWarning(
-                    "Order status change denied: caller {CallerId} tried to act as shopkeeper {RequestedId} on order {OrderId}.",
-                    currentUser.Id,
-                    shopkeeperId,
-                    orderId);
-                return new(false, "Unauthorized request.");
-            }
-
-            if (!await HasRoleAsync(currentUser, AppRoles.Shopkeeper))
-            {
-                _logger.LogWarning(
-                    "Order status change denied: user {UserId} is not a Shopkeeper (order {OrderId}).",
-                    currentUser.Id,
-                    orderId);
+            currentUser = await _currentUser.GetVerifiedInRoleAsync(shopkeeperId, AppRoles.Shopkeeper);
+            if (currentUser is null)
                 return new(false, "You are not authorized to manage orders.");
-            }
         }
         else if (customerId != null)
         {
-            if (currentUser.Id != customerId)
-            {
-                _logger.LogWarning(
-                    "Order status change denied: caller {CallerId} tried to act as customer {RequestedId} on order {OrderId}.",
-                    currentUser.Id,
-                    customerId,
-                    orderId);
-                return new(false, "Unauthorized request.");
-            }
-
-            var isCustomer = await HasRoleAsync(currentUser, AppRoles.Customer);
-            var isAdmin = await HasRoleAsync(currentUser, AppRoles.Admin);
-
-            if (!isCustomer && !isAdmin)
-            {
-                _logger.LogWarning(
-                    "Order status change denied: user {UserId} lacks Customer/Admin role (order {OrderId}).",
-                    currentUser.Id,
-                    orderId);
+            currentUser = await _currentUser.GetVerifiedInRoleAsync(customerId, AppRoles.Customer, AppRoles.Admin);
+            if (currentUser is null)
                 return new(false, "You are not authorized to cancel orders.");
-            }
         }
         else
         {
