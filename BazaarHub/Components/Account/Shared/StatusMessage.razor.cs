@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Components;
-using BazaarHub.Components.Account;
 
 namespace BazaarHub.Components.Account.Shared
 {

@@ -1,5 +1,5 @@
-using System.ComponentModel.DataAnnotations;
 using BazaarHub.Data;
+using System.ComponentModel.DataAnnotations;
 
 namespace BazaarHub.Models
 {

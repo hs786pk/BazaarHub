@@ -1,13 +1,13 @@
-using System.Collections.Concurrent;
-using Microsoft.EntityFrameworkCore;
 using BazaarHub.Data;
 using BazaarHub.Models;
+using Microsoft.EntityFrameworkCore;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Jpeg;
 using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.Formats.Webp;
 using SixLabors.ImageSharp.Processing;
+using System.Collections.Concurrent;
 
 namespace BazaarHub.Services;
 

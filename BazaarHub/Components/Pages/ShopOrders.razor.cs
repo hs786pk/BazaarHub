@@ -1,5 +1,5 @@
-using System.Security.Claims;
 using BazaarHub.Models;
+using System.Security.Claims;
 
 namespace BazaarHub.Components.Pages
 {

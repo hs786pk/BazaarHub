@@ -1,5 +1,5 @@
-using Microsoft.AspNetCore.Components;
 using BazaarHub.Data;
+using Microsoft.AspNetCore.Components;
 
 namespace BazaarHub.Components.Account.Pages.Manage
 {

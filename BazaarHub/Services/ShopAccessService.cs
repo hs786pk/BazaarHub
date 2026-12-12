@@ -1,5 +1,5 @@
-using Microsoft.EntityFrameworkCore;
 using BazaarHub.Data;
+using Microsoft.EntityFrameworkCore;
 
 namespace BazaarHub.Services;
 

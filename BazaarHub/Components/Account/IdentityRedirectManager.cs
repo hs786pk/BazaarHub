@@ -1,6 +1,6 @@
+using BazaarHub.Data;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Identity;
-using BazaarHub.Data;
 
 namespace BazaarHub.Components.Account
 {

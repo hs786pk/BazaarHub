@@ -1,9 +1,9 @@
-using System.Security.Claims;
+using BazaarHub.Models;
+using BazaarHub.Services;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.EntityFrameworkCore;
-using BazaarHub.Models;
-using BazaarHub.Services;
+using System.Security.Claims;
 
 namespace BazaarHub.Components.Pages.Admin
 {

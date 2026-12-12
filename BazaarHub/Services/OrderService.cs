@@ -1,8 +1,8 @@
+using BazaarHub.Data;
+using BazaarHub.Models;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
-using BazaarHub.Data;
-using BazaarHub.Models;
 using System.Data.Common;
 
 namespace BazaarHub.Services;

@@ -1,8 +1,8 @@
+using BazaarHub.Data;
+using Microsoft.AspNetCore.Components;
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Text;
-using Microsoft.AspNetCore.Components;
-using BazaarHub.Data;
 
 namespace BazaarHub.Components.Account.Pages.Manage
 {

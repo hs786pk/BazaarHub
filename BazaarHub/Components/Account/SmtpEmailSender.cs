@@ -1,9 +1,9 @@
+using BazaarHub.Data;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Options;
 using System.Net;
 using System.Net.Mail;
 using System.Text.Encodings.Web;
-using Microsoft.AspNetCore.Identity;
-using Microsoft.Extensions.Options;
-using BazaarHub.Data;
 
 namespace BazaarHub.Components.Account;
 

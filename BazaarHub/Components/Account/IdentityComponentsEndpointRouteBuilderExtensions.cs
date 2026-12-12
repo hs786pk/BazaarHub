@@ -1,3 +1,6 @@
+using BazaarHub.Components.Account.Pages;
+using BazaarHub.Components.Account.Pages.Manage;
+using BazaarHub.Data;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Components.Authorization;
@@ -5,9 +8,6 @@ using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Primitives;
-using BazaarHub.Components.Account.Pages;
-using BazaarHub.Components.Account.Pages.Manage;
-using BazaarHub.Data;
 using System.Security.Claims;
 using System.Text.Json;
 

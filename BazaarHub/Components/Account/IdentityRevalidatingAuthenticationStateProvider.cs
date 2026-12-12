@@ -1,8 +1,8 @@
+using BazaarHub.Data;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Server;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
-using BazaarHub.Data;
 using System.Security.Claims;
 
 namespace BazaarHub.Components.Account

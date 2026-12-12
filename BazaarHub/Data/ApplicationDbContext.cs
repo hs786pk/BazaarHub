@@ -1,7 +1,6 @@
-using Microsoft.AspNetCore.Identity;
+using BazaarHub.Models;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
-using BazaarHub.Models;
 
 namespace BazaarHub.Data
 {

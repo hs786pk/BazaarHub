@@ -1,17 +1,16 @@
+using BazaarHub.Components;
+using BazaarHub.Components.Account;
+using BazaarHub.Data;
+using BazaarHub.Services;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Server;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
-using BazaarHub.Components;
-using BazaarHub.Components.Account;
-using BazaarHub.Data;
+using Microsoft.Extensions.FileProviders;
 using System.ComponentModel.DataAnnotations;
 using System.Net;
 using System.Threading.RateLimiting;
-using Microsoft.Extensions.FileProviders;
-using BazaarHub.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 

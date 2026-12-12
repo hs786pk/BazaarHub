@@ -1,6 +1,6 @@
-using Microsoft.AspNetCore.Components;
 using BazaarHub.Models;
 using BazaarHub.Services;
+using Microsoft.AspNetCore.Components;
 
 namespace BazaarHub.Components.Pages.Customer
 {

@@ -1,8 +1,8 @@
-using System.Text;
-using System.Text.Encodings.Web;
+using BazaarHub.Data;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
-using BazaarHub.Data;
+using System.Text;
+using System.Text.Encodings.Web;
 
 namespace BazaarHub.Components.Account;
 
