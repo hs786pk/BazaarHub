@@ -25,6 +25,7 @@ public class OrderService : IOrderService
     private readonly AuthenticationStateProvider _authenticationStateProvider;
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly IShopAccessService _shopAccess;
+    private readonly IInventoryService _inventory;
     private readonly ILogger<OrderService> _logger;
 
     public OrderService(
@@ -32,12 +33,14 @@ public class OrderService : IOrderService
         AuthenticationStateProvider authenticationStateProvider,
         UserManager<ApplicationUser> userManager,
         IShopAccessService shopAccess,
+        IInventoryService inventory,
         ILogger<OrderService> logger)
     {
         _db = db;
         _authenticationStateProvider = authenticationStateProvider;
         _userManager = userManager;
         _shopAccess = shopAccess;
+        _inventory = inventory;
         _logger = logger;
     }
 
@@ -87,13 +90,6 @@ public class OrderService : IOrderService
         }
     }
 
-    // "Large / Red / Cotton"; null when the variant has no options.
-    private static string? VariantLabelOf(ProductVariant v)
-    {
-        var label = string.Join(" / ", new[] { v.Size, v.Colour, v.Model, v.Material }
-            .Where(p => !string.IsNullOrWhiteSpace(p)));
-        return label.Length > 0 ? label : v.SKU;
-    }
     private async Task<OrderResult> PlaceCoreAsync(
         string customerId,
         int itemId,
@@ -170,62 +166,17 @@ public class OrderService : IOrderService
 
         var unitPrice = variant?.Price ?? item.Price;
 
-        if (unitPrice < 0 ||
-            unitPrice > ValidationLimits.MaxPrice ||
-            decimal.Round(unitPrice, 2) != unitPrice)
+        var priceCheck = CommerceRules.ValidatePrice(unitPrice, quantity, out var totalPrice);
+        if (priceCheck == PriceCheck.InvalidPrice)
             return new(false, "Invalid product price.");
-
-        decimal totalPrice;
-
-        try
-        {
-            totalPrice = checked(unitPrice * quantity);
-        }
-        catch (OverflowException)
-        {
+        if (priceCheck == PriceCheck.TotalOverflow)
             return new(false, "The order total is invalid.");
-        }
 
         // Atomic stock deduction prevents overselling.
-        int taken;
-        if (variant is not null)
+        if (!await _inventory.TryTakeAsync(
+                itemId, item.ShopId, variant?.Id, quantity, requireActiveProduct: true))
         {
-            var vid = variant.Id;
-            taken = await _db.ProductVariants
-                .Where(v =>
-                    v.Id == vid &&
-                    v.ItemId == itemId &&
-                    v.IsActive &&
-                    v.Item.Status == ProductStatus.Active &&
-                    v.Stock >= quantity)
-                .ExecuteUpdateAsync(s =>
-                    s.SetProperty(v => v.Stock, v => v.Stock - quantity));
-        }
-        else
-        {
-            taken = await _db.Items
-                .Where(i =>
-                    i.Id == itemId &&
-                    i.ShopId == item.ShopId &&
-                    i.Status == ProductStatus.Active &&
-                    i.Stock >= quantity)
-                .ExecuteUpdateAsync(s =>
-                    s.SetProperty(i => i.Stock, i => i.Stock - quantity));
-        }
-
-        if (taken == 0)
-        {
-            var left = variant is not null
-                ? await _db.ProductVariants
-                    .AsNoTracking()
-                    .Where(v => v.Id == variant.Id)
-                    .Select(v => (int?)v.Stock)
-                    .FirstOrDefaultAsync()
-                : await _db.Items
-                    .AsNoTracking()
-                    .Where(i => i.Id == itemId)
-                    .Select(i => (int?)i.Stock)
-                    .FirstOrDefaultAsync();
+            var left = await _inventory.GetStockAsync(itemId, item.ShopId, variant?.Id);
 
             return new(false, left.HasValue
                 ? left.Value <= 0
@@ -234,7 +185,7 @@ public class OrderService : IOrderService
                 : "That product is no longer available.");
         }
 
-        var label = variant is null ? null : VariantLabelOf(variant);
+        var label = variant is null ? null : CommerceRules.VariantLabel(variant);
 
         var order = new Order
         {
@@ -534,25 +485,9 @@ public class OrderService : IOrderService
 
         if (next == OrderStatus.Cancelled)
         {
-            // Restore stock only to the original item's original shop: to the variant
-            // if the order had one, otherwise to the product.
-            // Also prevent integer overflow.
-            var restored = order.VariantId is { } variantId
-                ? await _db.ProductVariants
-                    .Where(v =>
-                        v.Id == variantId &&
-                        v.ItemId == order.ItemId &&
-                        v.Stock <= int.MaxValue - order.Quantity)
-                    .ExecuteUpdateAsync(s =>
-                        s.SetProperty(v => v.Stock, v => v.Stock + order.Quantity))
-                : await _db.Items
-                    .Where(i =>
-                        i.Id == order.ItemId &&
-                        i.ShopId == order.ShopId &&
-                        i.Stock <= int.MaxValue - order.Quantity)
-                    .ExecuteUpdateAsync(s =>
-                        s.SetProperty(i => i.Stock, i => i.Stock + order.Quantity));
-            if (restored == 0)
+            // Restore stock to the original variant (or product) in its original shop.
+            if (!await _inventory.RestoreAsync(
+                    order.ItemId, order.ShopId, order.VariantId, order.Quantity))
             {
                 // The transaction will roll back the status update too.
                 return new(
