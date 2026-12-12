@@ -1,13 +1,8 @@
 @page "/shopkeeper/history"
 @attribute [Authorize(Roles = AppRoles.Shopkeeper)]
 @using Microsoft.AspNetCore.Authorization
-@using Microsoft.AspNetCore.Identity
-@using Microsoft.AspNetCore.Components.Authorization
-@using Microsoft.EntityFrameworkCore
 @using BazaarHub.Data
 @using BazaarHub.Models
-@inject ApplicationDbContext DbContext
-@inject UserManager<ApplicationUser> UserManager
 @rendermode InteractiveServer
 
 <PageTitle>Sales History</PageTitle>

@@ -86,6 +86,8 @@ public sealed class ProductInput
 
 public interface IProductService
 {
+    Task<List<Item>> GetCatalogAsync(string userId);
+
     Task<List<Item>> GetMyProductsAsync(string userId);
     Task<List<Item>> GetShopProductsAsync(string adminId, int shopId);
     Task<Item?> GetForEditAsync(string userId, int itemId);
@@ -137,7 +139,29 @@ public sealed class ProductService : IProductService
     }
 
     // ---- Queries ---------------------------------------------------------
+    // Customer storefront: approved, active products only.
+    public async Task<List<Item>> GetCatalogAsync(string userId)
+    {
+        var user = await CurrentAsync(userId);
+        if (user is null ||
+            !(await _users.IsInRoleAsync(user, AppRoles.Customer) ||
+              await _users.IsInRoleAsync(user, AppRoles.Admin)))
+            return new();
 
+        // Soft cap keeps the buyer page responsive as inventory grows.
+        const int maxCatalogItems = 1000;
+
+        return await _db.Items
+            .AsNoTracking()
+            .Where(i => i.Status == ProductStatus.Active)
+            .Include(i => i.Images.Where(p => p.IsPrimary))
+            .Include(i => i.Variants.Where(v => v.IsActive))
+            .Include(i => i.Attributes)
+            .AsSplitQuery()
+            .OrderBy(i => i.Name)
+            .Take(maxCatalogItems)
+            .ToListAsync();
+    }
     public async Task<List<Item>> GetMyProductsAsync(string userId)
     {
         var user = await CurrentAsync(userId);

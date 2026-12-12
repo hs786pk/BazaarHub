@@ -1,9 +1,7 @@
-using BazaarHub.Data;
 using BazaarHub.Models;
 using BazaarHub.Services;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
-using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 
 namespace BazaarHub.Components.Pages.Customer
@@ -13,7 +11,7 @@ namespace BazaarHub.Components.Pages.Customer
         [Inject] private AuthenticationStateProvider AuthProvider { get; set; } = default!;
         [Inject] private IRecommendationService Recommender { get; set; } = default!;
         [Inject] private IOrderService Orders { get; set; } = default!;
-        [Inject] private ApplicationDbContext Db { get; set; } = default!;
+        [Inject] private IProductService Products { get; set; } = default!;
 
         private string userId = string.Empty;
         private string search = string.Empty;
@@ -52,20 +50,7 @@ namespace BazaarHub.Components.Pages.Customer
 
         private async Task ReloadItems()
         {
-            // Soft catalog cap keeps the buyer page responsive as inventory grows.
-            const int maxCatalogItems = 1000;
-
-            // Customers only ever see approved, active products.
-            allItems = await Db.Items
-                .AsNoTracking()
-                .Where(i => i.Status == ProductStatus.Active)
-                .Include(i => i.Images.Where(p => p.IsPrimary))
-                .Include(i => i.Variants.Where(v => v.IsActive))
-                .Include(i => i.Attributes)
-                .AsSplitQuery()
-                .OrderBy(i => i.Name)
-                .Take(maxCatalogItems)
-                .ToListAsync();
+            allItems = await Products.GetCatalogAsync(userId);
 
             categories = allItems
                 .Select(i => i.Category ?? "General")
@@ -73,7 +58,6 @@ namespace BazaarHub.Components.Pages.Customer
                 .OrderBy(c => c)
                 .ToList();
         }
-
         private async Task LoadRecommendations()
         {
             recommended = await Recommender.GetRecommendationsAsync(userId, 8);
