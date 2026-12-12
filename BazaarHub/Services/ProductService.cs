@@ -4,8 +4,6 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BazaarHub.Services;
 
-public sealed record ProductResult(bool Ok, string Message, Item? Item = null);
-
 /// <summary>One page of the storefront. <c>Page</c> is the page actually returned (after clamping).</summary>
 public sealed record CatalogPage(List<Item> Items, int Total, int Page);
 
@@ -84,6 +82,7 @@ public sealed class ProductInput
             .ToList()
     };
 }
+
 public interface IProductService
 {
     Task<CatalogPage> GetCatalogPageAsync(string userId, string? search, string? category, int page, int pageSize);
@@ -92,23 +91,20 @@ public interface IProductService
     Task<List<Item>> GetMyProductsAsync(string userId);
     Task<List<Item>> GetShopProductsAsync(string adminId, int shopId);
     Task<Item?> GetForEditAsync(string userId, int itemId);
-    Task<ProductResult> CreateAsync(string userId, int shopId, ProductInput input);
-    Task<ProductResult> UpdateAsync(string userId, int itemId, ProductInput input);
-    Task<ProductResult> SubmitForApprovalAsync(string userId, int itemId);
-    Task<ProductResult> DeactivateAsync(string userId, int itemId);
-    Task<ProductResult> ReactivateAsync(string userId, int itemId);
-    Task<ProductResult> DeleteAsync(string userId, int itemId);
-    Task<ProductResult> AddImageAsync(string userId, int itemId, Stream content);
-    Task<ProductResult> DeleteImageAsync(string userId, int imageId);
-    Task<ProductResult> SetPrimaryImageAsync(string userId, int itemId, int imageId);
+    Task<Result<Item>> CreateAsync(string userId, int shopId, ProductInput input);
+    Task<Result<Item>> UpdateAsync(string userId, int itemId, ProductInput input);
+    Task<Result<Item>> SubmitForApprovalAsync(string userId, int itemId);
+    Task<Result<Item>> DeactivateAsync(string userId, int itemId);
+    Task<Result<Item>> ReactivateAsync(string userId, int itemId);
+    Task<Result<Item>> DeleteAsync(string userId, int itemId);
+    Task<Result<Item>> AddImageAsync(string userId, int itemId, Stream content);
+    Task<Result<Item>> DeleteImageAsync(string userId, int imageId);
+    Task<Result<Item>> SetPrimaryImageAsync(string userId, int itemId, int imageId);
     Task<List<Item>> GetPendingApprovalAsync(string adminId);
-    Task<ProductResult> ApproveAsync(string adminId, int itemId);
-    Task<ProductResult> RejectAsync(string adminId, int itemId, string reason);
-
-    // Admin read helpers (no more direct DbContext on admin pages)
-    Task<List<Shop>> GetAllShopsAsync(string adminId);
-    Task<List<string>> GetCategorySuggestionsAsync(string adminId);
+    Task<Result<Item>> ApproveAsync(string adminId, int itemId);
+    Task<Result<Item>> RejectAsync(string adminId, int itemId, string reason);
 }
+
 /// <summary>
 /// The only place pages change products. Identity comes from the authenticated
 /// server-side principal; the userId a component passes is only cross-checked.
@@ -251,7 +247,7 @@ public sealed class ProductService : IProductService
             .AsNoTracking()
             .Where(i => i.ShopId == shopId)
             .OrderBy(i => i.Name)
-            .Take(1000)
+            .Take(ValidationLimits.MaxShopProducts)
             .ToListAsync();
     }
 
@@ -289,7 +285,7 @@ public sealed class ProductService : IProductService
 
     // ---- Create / update / delete ---------------------------------------
 
-    public async Task<ProductResult> CreateAsync(string userId, int shopId, ProductInput input)
+    public async Task<Result<Item>> CreateAsync(string userId, int shopId, ProductInput input)
     {
         var user = await _currentUser.GetVerifiedAsync(userId);
         if (user is null)
@@ -318,7 +314,7 @@ public sealed class ProductService : IProductService
         return await TrySaveAsync(item, "Product created as a draft.", "create the product");
     }
 
-    public async Task<ProductResult> UpdateAsync(string userId, int itemId, ProductInput input)
+    public async Task<Result<Item>> UpdateAsync(string userId, int itemId, ProductInput input)
     {
         var (item, denied) = await LoadAsync(userId, itemId, includeChildren: true);
         if (item is null)
@@ -421,7 +417,7 @@ public sealed class ProductService : IProductService
         }
     }
 
-    public async Task<ProductResult> DeleteAsync(string userId, int itemId)
+    public async Task<Result<Item>> DeleteAsync(string userId, int itemId)
     {
         var (item, denied) = await LoadAsync(userId, itemId);
         if (item is null)
@@ -459,7 +455,7 @@ public sealed class ProductService : IProductService
 
     // ---- Status changes (shopkeeper) ------------------------------------
 
-    public Task<ProductResult> SubmitForApprovalAsync(string userId, int itemId) =>
+    public Task<Result<Item>> SubmitForApprovalAsync(string userId, int itemId) =>
         ChangeStatusAsync(userId, itemId,
             new[] { ProductStatus.Draft, ProductStatus.Rejected },
             ProductStatus.PendingApproval,
@@ -473,20 +469,20 @@ public sealed class ProductService : IProductService
                 return null;
             });
 
-    public Task<ProductResult> DeactivateAsync(string userId, int itemId) =>
+    public Task<Result<Item>> DeactivateAsync(string userId, int itemId) =>
         ChangeStatusAsync(userId, itemId,
             new[] { ProductStatus.Active }, ProductStatus.Archived,
             "Product deactivated.");
 
     // Reactivation is reviewed again, so an admin's archive cannot be bypassed.
-    public Task<ProductResult> ReactivateAsync(string userId, int itemId) =>
+    public Task<Result<Item>> ReactivateAsync(string userId, int itemId) =>
         ChangeStatusAsync(userId, itemId,
             new[] { ProductStatus.Archived }, ProductStatus.PendingApproval,
             "Product resubmitted for approval.");
 
     // ---- Images ----------------------------------------------------------
 
-    public async Task<ProductResult> AddImageAsync(string userId, int itemId, Stream content)
+    public async Task<Result<Item>> AddImageAsync(string userId, int itemId, Stream content)
     {
         var (item, denied) = await LoadAsync(userId, itemId);
         if (item is null)
@@ -497,11 +493,11 @@ public sealed class ProductService : IProductService
         return await ChangeImagesAsync(userId, item, async () =>
         {
             var result = await _images.SaveAsync(item.Id, content);
-            return new ProductResult(result.Ok, result.Message);
+            return new Result<Item>(result.Ok, result.Message);
         });
     }
 
-    public async Task<ProductResult> DeleteImageAsync(string userId, int imageId)
+    public async Task<Result<Item>> DeleteImageAsync(string userId, int imageId)
     {
         var itemId = await _db.ProductImages
             .Where(i => i.Id == imageId)
@@ -519,11 +515,11 @@ public sealed class ProductService : IProductService
 
         return await ChangeImagesAsync(userId, item, async () =>
             await _images.DeleteAsync(imageId)
-                ? new ProductResult(true, "Image removed.")
+                ? new Result<Item>(true, "Image removed.")
                 : Fail("Unable to remove the image."));
     }
 
-    public async Task<ProductResult> SetPrimaryImageAsync(string userId, int itemId, int imageId)
+    public async Task<Result<Item>> SetPrimaryImageAsync(string userId, int itemId, int imageId)
     {
         var (item, denied) = await LoadAsync(userId, itemId);
         if (item is null)
@@ -533,14 +529,14 @@ public sealed class ProductService : IProductService
 
         return await ChangeImagesAsync(userId, item, async () =>
             await _images.SetPrimaryAsync(item.Id, imageId)
-                ? new ProductResult(true, "Primary image updated.")
+                ? new Result<Item>(true, "Primary image updated.")
                 : Fail("Unable to set the primary image."));
     }
     // A shopkeeper changing images on a live product sends it back for review.
     // The status is saved BEFORE the image changes, so a failed save stops the
     // change instead of leaving an Active product with unreviewed images.
-    private async Task<ProductResult> ChangeImagesAsync(
-        string userId, Item item, Func<Task<ProductResult>> change)
+    private async Task<Result<Item>> ChangeImagesAsync(
+        string userId, Item item, Func<Task<Result<Item>>> change)
     {
         var review = item.Status == ProductStatus.Active && await AdminAsync(userId) is null;
 
@@ -561,15 +557,15 @@ public sealed class ProductService : IProductService
                 .ExecuteUpdateAsync(s => s.SetProperty(i => i.Status, ProductStatus.Active));
 
         return result.Ok && review
-            ? new ProductResult(true, result.Message + " The product was sent for re-approval.")
+            ? new Result<Item>(true, result.Message + " The product was sent for re-approval.")
             : result;
     }
     // ---- Admin approval --------------------------------------------------
 
-    public Task<ProductResult> ApproveAsync(string adminId, int itemId) =>
+    public Task<Result<Item>> ApproveAsync(string adminId, int itemId) =>
         ReviewAsync(adminId, itemId, ProductStatus.Active, null);
 
-    public Task<ProductResult> RejectAsync(string adminId, int itemId, string reason)
+    public Task<Result<Item>> RejectAsync(string adminId, int itemId, string reason)
     {
         reason = reason?.Trim() ?? "";
         if (reason.Length == 0)
@@ -581,7 +577,7 @@ public sealed class ProductService : IProductService
         return ReviewAsync(adminId, itemId, ProductStatus.Rejected, reason);
     }
 
-    private async Task<ProductResult> ReviewAsync(
+    private async Task<Result<Item>> ReviewAsync(
         string adminId, int itemId, ProductStatus to, string? reason)
     {
         if (await AdminAsync(adminId) is null)
@@ -602,7 +598,7 @@ public sealed class ProductService : IProductService
 
     // ---- Helpers ---------------------------------------------------------
 
-    private static ProductResult Fail(string message) => new(false, message);
+    private static Result<Item> Fail(string message) => new(false, message);
 
     private async Task<ApplicationUser?> AdminAsync(string userId)
     {
@@ -616,7 +612,7 @@ public sealed class ProductService : IProductService
          await _shopAccess.IsShopkeeperAssignedAsync(user.Id, shopId));
 
     // Missing and foreign products give the same answer so IDs cannot be probed.
-    private async Task<(Item? Item, ProductResult? Denied)> LoadAsync(
+    private async Task<(Item? Item, Result<Item>? Denied)> LoadAsync(
         string userId, int itemId, bool includeChildren = false)
     {
         var user = await _currentUser.GetVerifiedAsync(userId);
@@ -640,7 +636,7 @@ public sealed class ProductService : IProductService
         return (item, null);
     }
 
-    private async Task<ProductResult> ChangeStatusAsync(
+    private async Task<Result<Item>> ChangeStatusAsync(
         string userId, int itemId, ProductStatus[] allowedFrom, ProductStatus to,
         string done, Func<Item, Task<string?>>? check = null)
     {
@@ -659,7 +655,7 @@ public sealed class ProductService : IProductService
         return await TrySaveAsync(item, done, "update the product");
     }
 
-    private async Task<ProductResult> TrySaveAsync(Item item, string ok, string action)
+    private async Task<Result<Item>> TrySaveAsync(Item item, string ok, string action)
     {
         try
         {
@@ -845,35 +841,5 @@ public sealed class ProductService : IProductService
             existing.Stock = v.Stock;
             existing.IsActive = v.IsActive;
         }
-    }
-
-    public async Task<List<Shop>> GetAllShopsAsync(string adminId)
-    {
-        if (await AdminAsync(adminId) is null)
-            return new();
-
-        return await _db.Shops
-            .AsNoTracking()
-            .OrderBy(s => s.Name)
-            .ToListAsync();
-    }
-
-    public async Task<List<string>> GetCategorySuggestionsAsync(string adminId)
-    {
-        if (await AdminAsync(adminId) is null)
-            return new();
-
-        var raw = await _db.Items
-            .AsNoTracking()
-            .Where(i => i.Category != null && i.Category != "")
-            .Select(i => i.Category!)
-            .Distinct()
-            .ToListAsync();
-
-        return raw
-            .Select(CategoryRules.OrDefault)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(c => c)
-            .ToList();
     }
 }

@@ -53,7 +53,7 @@ namespace BazaarHub.Components.Pages.Admin
         }
 
         // The service verifies the admin role and the product status on every call.
-        private async Task<bool> Run(Func<Task<ProductResult>> action)
+        private async Task<bool> Run(Func<Task<Result<Item>>> action)
         {
             if (busy || string.IsNullOrEmpty(userId)) return false;
             busy = true;

@@ -10,11 +10,9 @@ using SixLabors.ImageSharp.Processing;
 
 namespace BazaarHub.Services;
 
-public sealed record ImageResult(bool Ok, string Message, ProductImage? Image = null);
-
 public interface IProductImageService
 {
-    Task<ImageResult> SaveAsync(int itemId, Stream content, CancellationToken ct = default);
+    Task<Result<ProductImage>> SaveAsync(int itemId, Stream content, CancellationToken ct = default);
     Task<bool> DeleteAsync(int imageId);
     Task<bool> SetPrimaryAsync(int itemId, int imageId);
     void DeleteFiles(IEnumerable<string> relativePaths);
@@ -96,7 +94,7 @@ public sealed class ProductImageService : IProductImageService
         }
     }
 
-    public Task<ImageResult> SaveAsync(int itemId, Stream content, CancellationToken ct = default) =>
+    public Task<Result<ProductImage>> SaveAsync(int itemId, Stream content, CancellationToken ct = default) =>
         WithLockAsync(itemId, () => SaveCoreAsync(itemId, content, ct), ct);
 
     public async Task<bool> DeleteAsync(int imageId)
@@ -114,7 +112,7 @@ public sealed class ProductImageService : IProductImageService
     public Task<bool> SetPrimaryAsync(int itemId, int imageId) =>
         WithLockAsync(itemId, () => SetPrimaryCoreAsync(itemId, imageId));
 
-    private async Task<ImageResult> SaveCoreAsync(int itemId, Stream content, CancellationToken ct)
+    private async Task<Result<ProductImage>> SaveCoreAsync(int itemId, Stream content, CancellationToken ct)
     {
         if (!await _db.Items.AnyAsync(i => i.Id == itemId, ct))
             return new(false, "Product not found.");

@@ -25,6 +25,9 @@ public static class ValidationLimits
     public const int MaxRecommendationHistory = 200;
     public const int MaxRecommendationCandidates = 500;
     public const int MaxRecommendationsPerRequest = 50;
+    public const int MaxMyProducts = 500;
+    public const int MaxShopProducts = 1000;
+    public const int MaxPendingApprovals = 200;
 
     public const int MinPasswordLength = 12;
     public const int MaxEmailLength = 256;

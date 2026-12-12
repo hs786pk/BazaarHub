@@ -51,7 +51,7 @@ namespace BazaarHub.Components.Pages
         }
 
         // Every action goes through the service, which does the ownership and status checks.
-        private async Task Run(Func<Task<ProductResult>> action)
+        private async Task Run(Func<Task<Result<Item>>> action)
         {
             if (busy || string.IsNullOrEmpty(userId)) return;
             busy = true;
