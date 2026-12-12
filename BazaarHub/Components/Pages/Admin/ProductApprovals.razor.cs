@@ -2,6 +2,8 @@ using BazaarHub.Models;
 using BazaarHub.Services;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.EntityFrameworkCore;
+using System.Data.Common;
 using System.Security.Claims;
 
 namespace BazaarHub.Components.Pages.Admin
@@ -10,6 +12,7 @@ namespace BazaarHub.Components.Pages.Admin
     {
         [Inject] private AuthenticationStateProvider AuthProvider { get; set; } = default!;
         [Inject] private IProductService Products { get; set; } = default!;
+        [Inject] private ILogger<ProductApprovals> Logger { get; set; } = default!;
 
         private string userId = string.Empty;
         private string? message;
@@ -47,12 +50,10 @@ namespace BazaarHub.Components.Pages.Admin
         {
             if (rejectingId != id) return;
 
-            // Keep the reason box open if the service refuses (e.g. empty reason).
             if (await Run(() => Products.RejectAsync(userId, id, rejectReason)))
                 rejectingId = null;
         }
 
-        // The service verifies the admin role and the product status on every call.
         private async Task<bool> Run(Func<Task<Result<Item>>> action)
         {
             if (busy || string.IsNullOrEmpty(userId)) return false;
@@ -65,8 +66,13 @@ namespace BazaarHub.Components.Pages.Admin
                 await Reload();
                 return result.Ok;
             }
-            catch (Exception)
+            catch (OperationCanceledException)
             {
+                return false;
+            }
+            catch (Exception ex) when (ex is DbUpdateException or DbException)
+            {
+                Logger.LogError(ex, "Approval action failed for admin {UserId}.", userId);
                 message = "We could not update the product. Please try again.";
                 messageIsError = true;
                 return false;

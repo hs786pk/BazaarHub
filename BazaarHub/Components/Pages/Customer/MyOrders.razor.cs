@@ -1,10 +1,15 @@
 using BazaarHub.Models;
+using Microsoft.AspNetCore.Components;
+using Microsoft.EntityFrameworkCore;
+using System.Data.Common;
 using System.Security.Claims;
 
 namespace BazaarHub.Components.Pages.Customer
 {
     public partial class MyOrders
     {
+        [Inject] private ILogger<MyOrders> Logger { get; set; } = default!;
+
         private string userId = string.Empty;
         private string? message;
         private bool messageIsError;
@@ -35,8 +40,12 @@ namespace BazaarHub.Components.Pages.Customer
                 messageIsError = !result.Ok;
                 await Reload();
             }
-            catch (Exception)
+            catch (OperationCanceledException)
             {
+            }
+            catch (Exception ex) when (ex is DbUpdateException or DbException)
+            {
+                Logger.LogError(ex, "Customer {UserId} failed to cancel order {OrderId}.", userId, orderId);
                 message = "We could not cancel the order. Please try again.";
                 messageIsError = true;
             }

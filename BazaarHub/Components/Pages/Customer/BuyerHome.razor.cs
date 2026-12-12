@@ -2,6 +2,8 @@ using BazaarHub.Models;
 using BazaarHub.Services;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.EntityFrameworkCore;
+using System.Data.Common;
 using System.Security.Claims;
 
 namespace BazaarHub.Components.Pages.Customer
@@ -14,6 +16,7 @@ namespace BazaarHub.Components.Pages.Customer
         [Inject] private IRecommendationService Recommender { get; set; } = default!;
         [Inject] private IOrderService Orders { get; set; } = default!;
         [Inject] private IProductService Products { get; set; } = default!;
+        [Inject] private ILogger<BuyerHome> Logger { get; set; } = default!;
 
         private string userId = string.Empty;
         private string search = string.Empty;
@@ -46,7 +49,6 @@ namespace BazaarHub.Components.Pages.Customer
             await LoadRecommendations();
         }
 
-        // Filtering and paging happen in the database; this loads the current page.
         private async Task LoadCatalog()
         {
             var result = await Products.GetCatalogPageAsync(userId, search, selectedCategory, page, PageSize);
@@ -55,7 +57,6 @@ namespace BazaarHub.Components.Pages.Customer
             page = result.Page;
         }
 
-        // The page shares one DbContext, so only one query may run at a time.
         private async Task ApplyFilters()
         {
             if (busy) return;
@@ -117,8 +118,12 @@ namespace BazaarHub.Components.Pages.Customer
 
                 await LoadRecommendations();
             }
-            catch (Exception)
+            catch (OperationCanceledException)
             {
+            }
+            catch (Exception ex) when (ex is DbUpdateException or DbException)
+            {
+                Logger.LogError(ex, "Failed to record {Interaction} for item {ItemId}, user {UserId}.", type, item.Id, userId);
                 messageIsError = true;
                 message = "Could not record that action. Please try again.";
             }
@@ -127,7 +132,7 @@ namespace BazaarHub.Components.Pages.Customer
                 busy = false;
             }
         }
-        // Stock, price and the variant are all re-checked by OrderService.
+
         private async Task Buy(BuyRequest request)
         {
             if (busy || string.IsNullOrEmpty(userId) || request.Item.Id <= 0) return;
@@ -142,8 +147,12 @@ namespace BazaarHub.Components.Pages.Customer
                 await LoadCatalog();
                 await LoadRecommendations();
             }
-            catch (Exception)
+            catch (OperationCanceledException)
             {
+            }
+            catch (Exception ex) when (ex is DbUpdateException or DbException)
+            {
+                Logger.LogError(ex, "Failed to place order for item {ItemId}, user {UserId}.", request.Item.Id, userId);
                 messageIsError = true;
                 message = "We could not place your order. Please try again.";
             }

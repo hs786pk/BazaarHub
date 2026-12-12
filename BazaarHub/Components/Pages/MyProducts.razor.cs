@@ -2,6 +2,8 @@ using BazaarHub.Models;
 using BazaarHub.Services;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.EntityFrameworkCore;
+using System.Data.Common;
 using System.Security.Claims;
 
 namespace BazaarHub.Components.Pages
@@ -10,6 +12,7 @@ namespace BazaarHub.Components.Pages
     {
         [Inject] private AuthenticationStateProvider AuthProvider { get; set; } = default!;
         [Inject] private IProductService Products { get; set; } = default!;
+        [Inject] private ILogger<MyProducts> Logger { get; set; } = default!;
 
         private string userId = string.Empty;
         private string? message;
@@ -50,7 +53,6 @@ namespace BazaarHub.Components.Pages
             await Run(() => Products.DeleteAsync(userId, id));
         }
 
-        // Every action goes through the service, which does the ownership and status checks.
         private async Task Run(Func<Task<Result<Item>>> action)
         {
             if (busy || string.IsNullOrEmpty(userId)) return;
@@ -62,8 +64,12 @@ namespace BazaarHub.Components.Pages
                 messageIsError = !result.Ok;
                 await Reload();
             }
-            catch (Exception)
+            catch (OperationCanceledException)
             {
+            }
+            catch (Exception ex) when (ex is DbUpdateException or DbException)
+            {
+                Logger.LogError(ex, "Product action failed for user {UserId}.", userId);
                 message = "We could not update the product. Please try again.";
                 messageIsError = true;
             }
@@ -90,7 +96,6 @@ namespace BazaarHub.Components.Pages
             _ => i.Status.ToString()
         };
 
-        // Reuses the existing order status colours.
         private static string StatusClass(Item i) => i.Status switch
         {
             ProductStatus.PendingApproval => "status-placed",
