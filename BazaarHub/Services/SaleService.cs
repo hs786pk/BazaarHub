@@ -13,6 +13,18 @@ public interface ISaleService
 {
     /// <summary>Records a counter sale for the signed-in shopkeeper.</summary>
     Task<SaleResult> RecordAsync(int shopId, int itemId, int? variantId, int quantity);
+
+    /// <summary>Shops the signed-in shopkeeper is assigned to.</summary>
+    Task<List<Shop>> GetMyShopsAsync();
+
+    /// <summary>Items of an assigned shop. Empty if the caller is not assigned.</summary>
+    Task<List<Item>> GetShopItemsAsync(int shopId);
+
+    /// <summary>Active variants of an item in an assigned shop.</summary>
+    Task<List<ProductVariant>> GetActiveVariantsAsync(int shopId, int itemId);
+
+    /// <summary>The signed-in shopkeeper's most recent sales.</summary>
+    Task<List<Sale>> GetHistoryAsync();
 }
 
 public sealed class SaleService(
@@ -37,15 +49,96 @@ public sealed class SaleService(
         }
     }
 
-    private async Task<SaleResult> RecordCoreAsync(int shopId, int itemId, int? variantId, int quantity)
+    // Identity always comes from the server-side principal, never from the page.
+    private async Task<ApplicationUser?> GetShopkeeperAsync()
     {
-        // Identity always comes from the server-side principal, never from the page.
         var authState = await authProvider.GetAuthenticationStateAsync();
         var user = authState.User.Identity?.IsAuthenticated == true
             ? await userManager.GetUserAsync(authState.User)
             : null;
 
-        if (user is null || !await userManager.IsInRoleAsync(user, AppRoles.Shopkeeper))
+        if (user is not null && await userManager.IsInRoleAsync(user, AppRoles.Shopkeeper))
+            return user;
+
+        logger.LogWarning("Shopkeeper access denied for user {UserId}.", user?.Id ?? "anonymous");
+        return null;
+    }
+
+    public async Task<List<Shop>> GetMyShopsAsync()
+    {
+        var user = await GetShopkeeperAsync();
+        if (user is null)
+            return new();
+
+        var shopIds = await shopAccess.GetAssignedShopIdsAsync(user.Id);
+
+        return shopIds.Count == 0
+            ? new()
+            : await db.Shops
+                .AsNoTracking()
+                .Where(s => shopIds.Contains(s.Id))
+                .OrderBy(s => s.Name)
+                .ToListAsync();
+    }
+
+    public async Task<List<Item>> GetShopItemsAsync(int shopId)
+    {
+        var user = await GetShopkeeperAsync();
+        if (user is null || !await shopAccess.IsShopkeeperAssignedAsync(user.Id, shopId))
+            return new();
+
+        return await db.Items
+            .AsNoTracking()
+            .Where(i => i.ShopId == shopId)
+            .OrderBy(i => i.Name)
+            .ToListAsync();
+    }
+
+    public async Task<List<ProductVariant>> GetActiveVariantsAsync(int shopId, int itemId)
+    {
+        var user = await GetShopkeeperAsync();
+        if (user is null || !await shopAccess.IsShopkeeperAssignedAsync(user.Id, shopId))
+            return new();
+
+        // The item must belong to the shop the caller is assigned to.
+        return await db.ProductVariants
+            .AsNoTracking()
+            .Where(v => v.ItemId == itemId && v.Item.ShopId == shopId && v.IsActive)
+            .OrderBy(v => v.SKU)
+            .ToListAsync();
+    }
+
+    public async Task<List<Sale>> GetHistoryAsync()
+    {
+        var user = await GetShopkeeperAsync();
+        if (user is null)
+            return new();
+
+        // Recent window only, so history growth cannot pull an unbounded result set.
+        const int maxSales = 500;
+
+        try
+        {
+            return await db.Sales
+                .AsNoTracking()
+                .Where(s => s.ShopkeeperId == user.Id)
+                .Include(s => s.Shop)
+                .Include(s => s.Item)
+                .OrderByDescending(s => s.SaleDate)
+                .Take(maxSales)
+                .ToListAsync();
+        }
+        catch (DbException ex)
+        {
+            logger.LogError(ex, "Failed to load sales history for shopkeeper {UserId}.", user.Id);
+            return new();
+        }
+    }
+
+    private async Task<SaleResult> RecordCoreAsync(int shopId, int itemId, int? variantId, int quantity)
+    {
+        var user = await GetShopkeeperAsync();
+        if (user is null)
             return new(false, "You are not authorized to make sales.");
 
         if (shopId <= 0 || !await shopAccess.IsShopkeeperAssignedAsync(user.Id, shopId))

@@ -1,14 +1,9 @@
 @page "/shopkeeper/sale"
 @attribute [Authorize(Roles = AppRoles.Shopkeeper)]
 @using Microsoft.AspNetCore.Authorization
-@using Microsoft.AspNetCore.Identity
-@using Microsoft.AspNetCore.Components.Authorization
-@using Microsoft.EntityFrameworkCore
 @using BazaarHub.Data
 @using BazaarHub.Models
 @using BazaarHub.Services
-@inject ApplicationDbContext DbContext
-@inject UserManager<ApplicationUser> UserManager
 @rendermode InteractiveServer
 
 <PageTitle>Make a Sale</PageTitle>

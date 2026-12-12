@@ -1,21 +1,13 @@
-using BazaarHub.Data;
 using BazaarHub.Models;
+using BazaarHub.Services;
 using Microsoft.AspNetCore.Components;
-using Microsoft.AspNetCore.Components.Authorization;
-using Microsoft.EntityFrameworkCore;
 
 namespace BazaarHub.Components.Pages
 {
     public partial class MakeSale
     {
-        [CascadingParameter]
-        private Task<AuthenticationState>? AuthState { get; set; }
-
         [Inject]
-        private BazaarHub.Services.ISaleService SaleService { get; set; } = default!;
-
-        [Inject]
-        private BazaarHub.Services.IShopAccessService ShopAccess { get; set; } = default!;
+        private ISaleService Sales { get; set; } = default!;
 
         List<Shop> myShops = new();
         List<Item> items = new();
@@ -29,43 +21,8 @@ namespace BazaarHub.Components.Pages
         string? errorMessage;
         string? successMessage;
 
-        private async Task<BazaarHub.Data.ApplicationUser?> GetCurrentShopkeeperAsync()
-        {
-            if (AuthState is null)
-                return null;
-
-            var authState = await AuthState;
-            var user = await UserManager.GetUserAsync(authState.User);
-
-            if (user is null || !await UserManager.IsInRoleAsync(user, AppRoles.Shopkeeper))
-                return null;
-
-            return user;
-        }
-
-        private Task<bool> IsAssignedToShopAsync(string userId, int shopId)
-            => ShopAccess.IsShopkeeperAssignedAsync(userId, shopId);
-
         protected override async Task OnInitializedAsync()
-        {
-            var user = await GetCurrentShopkeeperAsync();
-
-            if (user is null)
-            {
-                errorMessage = "You are not authorized to make sales.";
-                return;
-            }
-
-            var assignedShopIds = await ShopAccess.GetAssignedShopIdsAsync(user.Id);
-
-            myShops = assignedShopIds.Count == 0
-                ? new List<Shop>()
-                : await DbContext.Shops
-                    .AsNoTracking()
-                    .Where(s => assignedShopIds.Contains(s.Id))
-                    .OrderBy(s => s.Name)
-                    .ToListAsync();
-        }
+            => myShops = await Sales.GetMyShopsAsync();
 
         async Task LoadItems()
         {
@@ -75,17 +32,8 @@ namespace BazaarHub.Components.Pages
             selectedVariantId = 0;
             variants = new();
 
-            var user = await GetCurrentShopkeeperAsync();
-
-            if (user is null)
-            {
-                items = new();
-                errorMessage = "You are not authorized to view these items.";
-                return;
-            }
-
-            if (selectedShopId <= 0 ||
-                !await IsAssignedToShopAsync(user.Id, selectedShopId))
+            // The service re-checks assignment; this only keeps the UI state consistent.
+            if (!myShops.Any(s => s.Id == selectedShopId))
             {
                 items = new();
                 selectedShopId = 0;
@@ -93,11 +41,7 @@ namespace BazaarHub.Components.Pages
                 return;
             }
 
-            items = await DbContext.Items
-                .AsNoTracking()
-                .Where(i => i.ShopId == selectedShopId)
-                .OrderBy(i => i.Name)
-                .ToListAsync();
+            items = await Sales.GetShopItemsAsync(selectedShopId);
         }
 
         async Task LoadVariants()
@@ -107,11 +51,7 @@ namespace BazaarHub.Components.Pages
             selectedVariantId = 0;
 
             variants = selectedItemId > 0
-                ? await DbContext.ProductVariants
-                    .AsNoTracking()
-                    .Where(v => v.ItemId == selectedItemId && v.IsActive)
-                    .OrderBy(v => v.SKU)
-                    .ToListAsync()
+                ? await Sales.GetActiveVariantsAsync(selectedShopId, selectedItemId)
                 : new();
         }
 
@@ -124,7 +64,7 @@ namespace BazaarHub.Components.Pages
             var input = quantity?.Trim() ?? "";
             var qty = input.Length is > 0 and <= 10 && int.TryParse(input, out var parsed) ? parsed : 0;
 
-            var result = await SaleService.RecordAsync(
+            var result = await Sales.RecordAsync(
                 selectedShopId,
                 selectedItemId,
                 selectedVariantId > 0 ? selectedVariantId : null,
