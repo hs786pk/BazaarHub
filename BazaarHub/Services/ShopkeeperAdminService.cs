@@ -1,0 +1,188 @@
+using BazaarHub.Data;
+using BazaarHub.Models;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using System.ComponentModel.DataAnnotations;
+
+namespace BazaarHub.Services;
+
+public sealed record ShopkeeperAdminResult(bool Ok, string Message);
+
+public sealed class ShopkeeperOverview
+{
+    public List<Shop> Shops { get; init; } = new();
+    public List<ApplicationUser> Shopkeepers { get; init; } = new();
+    public List<ShopAssignment> Assignments { get; init; } = new();
+}
+
+public interface IShopkeeperAdminService
+{
+    Task<ShopkeeperOverview> GetOverviewAsync(string adminId);
+    Task<ShopkeeperAdminResult> CreateAsync(string adminId, string email, string password, IReadOnlyList<int> shopIds);
+    Task<ShopkeeperAdminResult> RemoveAssignmentAsync(string adminId, int assignmentId);
+}
+
+/// <summary>
+/// Admin-only shopkeeper account and assignment operations.
+/// Pages must not touch the DbContext or UserManager for these actions.
+/// </summary>
+public sealed class ShopkeeperAdminService(
+    ApplicationDbContext db,
+    UserManager<ApplicationUser> userManager,
+    ICurrentUserService currentUser,
+    ILogger<ShopkeeperAdminService> logger) : IShopkeeperAdminService
+{
+    public async Task<ShopkeeperOverview> GetOverviewAsync(string adminId)
+    {
+        if (await AdminAsync(adminId) is null)
+            return new();
+
+        var shops = await db.Shops
+            .AsNoTracking()
+            .OrderBy(s => s.Name)
+            .ToListAsync();
+
+        var assignments = await db.ShopAssignments
+            .AsNoTracking()
+            .ToListAsync();
+
+        var users = await userManager.GetUsersInRoleAsync(AppRoles.Shopkeeper);
+
+        return new ShopkeeperOverview
+        {
+            Shops = shops,
+            Shopkeepers = users.ToList(),
+            Assignments = assignments
+        };
+    }
+
+    public async Task<ShopkeeperAdminResult> CreateAsync(
+        string adminId, string email, string password, IReadOnlyList<int> shopIds)
+    {
+        var admin = await AdminAsync(adminId);
+        if (admin is null)
+            return new(false, "You are not authorized to perform this operation.");
+
+        email = email?.Trim() ?? "";
+        password ??= "";
+
+        if (string.IsNullOrWhiteSpace(email) ||
+            email.Length > ValidationLimits.MaxEmailLength ||
+            !new EmailAddressAttribute().IsValid(email))
+            return new(false, "Enter a valid email address.");
+
+        if (string.IsNullOrWhiteSpace(password))
+            return new(false, "Password is required.");
+
+        if (password.Length < ValidationLimits.MinPasswordLength)
+            return new(false, $"Password must be at least {ValidationLimits.MinPasswordLength} characters.");
+
+        if (shopIds is null || shopIds.Count == 0)
+            return new(false, "Please select at least one shop to assign.");
+
+        var distinctIds = shopIds.Where(id => id > 0).Distinct().ToList();
+        if (distinctIds.Count == 0)
+            return new(false, "One or more selected shop IDs are invalid.");
+
+        var validShopIds = await db.Shops
+            .AsNoTracking()
+            .Where(s => distinctIds.Contains(s.Id))
+            .Select(s => s.Id)
+            .ToListAsync();
+
+        if (validShopIds.Count != distinctIds.Count)
+            return new(false, "One or more selected shops do not exist.");
+
+        var user = new ApplicationUser
+        {
+            UserName = email,
+            Email = email,
+            EmailConfirmed = true
+        };
+
+        await using var tx = await db.Database.BeginTransactionAsync();
+        try
+        {
+            var createResult = await userManager.CreateAsync(user, password);
+            if (!createResult.Succeeded)
+            {
+                await tx.RollbackAsync();
+                return new(false, string.Join(" ", createResult.Errors.Select(e => e.Description)));
+            }
+
+            var roleResult = await userManager.AddToRoleAsync(user, AppRoles.Shopkeeper);
+            if (!roleResult.Succeeded)
+            {
+                await tx.RollbackAsync();
+                logger.LogError("Shopkeeper role assignment failed for a newly created account.");
+                return new(false, "The shopkeeper account could not be assigned its required role.");
+            }
+
+            foreach (var shopId in validShopIds)
+            {
+                db.ShopAssignments.Add(new ShopAssignment
+                {
+                    ShopkeeperId = user.Id,
+                    ShopId = shopId
+                });
+            }
+
+            await db.SaveChangesAsync();
+            await tx.CommitAsync();
+        }
+        catch (Exception ex)
+        {
+            await tx.RollbackAsync();
+            logger.LogError(ex, "Failed to create shopkeeper account.");
+            return new(false, "Unable to create the shopkeeper account. Please try again.");
+        }
+
+        logger.LogInformation(
+            "Admin {AdminId} created shopkeeper {ShopkeeperId} with {ShopCount} shop assignment(s).",
+            admin.Id, user.Id, validShopIds.Count);
+
+        return new(true, $"Shopkeeper '{email}' created and assigned to {validShopIds.Count} shop(s).");
+    }
+
+    public async Task<ShopkeeperAdminResult> RemoveAssignmentAsync(string adminId, int assignmentId)
+    {
+        var admin = await AdminAsync(adminId);
+        if (admin is null)
+            return new(false, "You are not authorized to perform this operation.");
+
+        if (assignmentId <= 0)
+            return new(false, "Invalid shop assignment.");
+
+        var existing = await db.ShopAssignments
+            .FirstOrDefaultAsync(a => a.Id == assignmentId);
+
+        if (existing is null)
+            return new(false, "The selected assignment no longer exists.");
+
+        try
+        {
+            db.ShopAssignments.Remove(existing);
+            await db.SaveChangesAsync();
+        }
+        catch (Exception ex)
+        {
+            db.ChangeTracker.Clear();
+            logger.LogError(ex, "Failed to remove a shopkeeper assignment.");
+            return new(false, "Unable to remove the shop assignment. Please try again.");
+        }
+
+        logger.LogInformation(
+            "Admin {AdminId} removed assignment of shopkeeper {ShopkeeperId} from shop {ShopId}.",
+            admin.Id, existing.ShopkeeperId, existing.ShopId);
+
+        return new(true, "Shop assignment removed successfully.");
+    }
+
+    private async Task<ApplicationUser?> AdminAsync(string userId)
+    {
+        var user = await currentUser.GetVerifiedAsync(userId);
+        return user is not null && await currentUser.IsInRoleAsync(user, AppRoles.Admin)
+            ? user
+            : null;
+    }
+}

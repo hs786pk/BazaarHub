@@ -1,10 +1,6 @@
 @page "/admin/shopkeepers"
 @attribute [Authorize(Roles = AppRoles.Admin)]
-@using Microsoft.AspNetCore.Identity
-@using Microsoft.EntityFrameworkCore
 @using BazaarHub.Models
-@inject ApplicationDbContext DbContext
-@inject UserManager<ApplicationUser> UserManager
 @rendermode InteractiveServer
 
 <PageTitle>Manage Shopkeepers</PageTitle>
@@ -54,7 +50,7 @@
                         {
                             <span class="shop-tag">
                                 @GetShopName(assignment.ShopId)
-                                <button class="tag-remove-btn" title="Unassign" @onclick="() => RemoveAssignment(assignment)">×</button>
+                                <button class="tag-remove-btn" title="Unassign" @onclick="() => RemoveAssignment(assignment)">Ã—</button>
                             </span>
                         }
                     </div>

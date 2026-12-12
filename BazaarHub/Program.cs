@@ -177,6 +177,7 @@ builder.Services.AddScoped<
     BazaarHub.Services.ShopAccessService>();
 
 builder.Services.AddScoped<IShopService, ShopService>();
+builder.Services.AddScoped<IShopkeeperAdminService, ShopkeeperAdminService>();
 
 // Trust X-Forwarded-For / X-Forwarded-Proto only from configured proxies.
 // With no entries, the headers are ignored so a client cannot spoof its IP.
