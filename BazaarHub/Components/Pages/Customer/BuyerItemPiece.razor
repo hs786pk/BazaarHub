@@ -1,4 +1,5 @@
 @using BazaarHub.Models
+@using BazaarHub.Services
 
 <article class="piece">
     @if (ImageUrl is not null)
@@ -45,7 +46,7 @@
             @foreach (var variant in Item.Variants.OrderBy(v => v.Price))
             {
                 <option value="@variant.Id" disabled="@(variant.Stock <= 0)">
-                    @VariantLabel(variant) · Rs @variant.Price.ToString("N0") · @(variant.Stock > 0 ? $"{variant.Stock} in stock" : "Out of stock")
+                    @CommerceRules.VariantLabel(variant) · Rs @variant.Price.ToString("N0") · @(variant.Stock > 0 ? $"{variant.Stock} in stock" : "Out of stock")
                 </option>
             }
         </select>
@@ -55,8 +56,8 @@
         @(DisplayStock > 0 ? $"{DisplayStock} in stock" : "Out of stock")
     </p>
     <div class="piece-actions">
-        <button class="btn btn-outline-secondary" @onclick="View">View</button>
-        <button class="btn btn-outline-danger" @onclick="Save">Save</button>
+        <button class="btn btn-outline-secondary" disabled="@Busy" @onclick="View">View</button>
+        <button class="btn btn-outline-danger" disabled="@Busy" @onclick="Save">Save</button>
         <button class="btn-buy" disabled="@(!CanBuy)" @onclick="Buy">Buy</button>
     </div>
 </article>

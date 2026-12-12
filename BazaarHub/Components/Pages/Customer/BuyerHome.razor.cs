@@ -87,8 +87,9 @@ namespace BazaarHub.Components.Pages.Customer
 
         private async Task Act(Item item, InteractionType type)
         {
-            if (string.IsNullOrEmpty(userId) || item.Id <= 0) return;
+            if (busy || string.IsNullOrEmpty(userId) || item.Id <= 0) return;
 
+            busy = true;
             try
             {
                 await Recommender.RecordAsync(userId, item.Id, type);
@@ -107,8 +108,11 @@ namespace BazaarHub.Components.Pages.Customer
                 messageIsError = true;
                 message = "Could not record that action. Please try again.";
             }
+            finally
+            {
+                busy = false;
+            }
         }
-
         // Stock, price and the variant are all re-checked by OrderService.
         private async Task Buy(BuyRequest request)
         {

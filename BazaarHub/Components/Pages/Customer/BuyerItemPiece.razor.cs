@@ -56,15 +56,6 @@ namespace BazaarHub.Components.Pages.Customer
             }
         }
 
-        // "Large / Red / Cotton"; falls back to the SKU if no option is set.
-        private static string VariantLabel(ProductVariant v)
-        {
-            var parts = new[] { v.Size, v.Colour, v.Model, v.Material }
-                .Where(p => !string.IsNullOrWhiteSpace(p));
-            var label = string.Join(" / ", parts);
-            return label.Length > 0 ? label : v.SKU;
-        }
-
         private Task View() => OnView.InvokeAsync(Item);
 
         private Task Save() => OnSave.InvokeAsync(Item);
