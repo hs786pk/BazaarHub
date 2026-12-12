@@ -3,6 +3,7 @@ using BazaarHub.Models;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace BazaarHub.Services;
 
@@ -20,6 +21,12 @@ public class RecommendationService : IRecommendationService
     private const double AffinityWeight = 0.7;
     private const double PopularityWeight = 0.3;
 
+    // Popularity is the same for every user, so it is computed once and shared.
+    private const string PopularityCacheKey = "recommendations:popularity";
+    private static readonly TimeSpan PopularityCacheDuration = TimeSpan.FromMinutes(5);
+
+    private sealed record PopularitySnapshot(Dictionary<int, double> Scores, double Max);
+
     private static double TypeWeight(InteractionType type) => type switch
     {
         InteractionType.Purchase => 5.0,
@@ -31,6 +38,7 @@ public class RecommendationService : IRecommendationService
     private readonly AuthenticationStateProvider _authStateProvider;
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly TimeProvider _time;
+    private readonly IMemoryCache _cache;
     private readonly ILogger<RecommendationService> _logger;
 
     public RecommendationService(
@@ -38,14 +46,37 @@ public class RecommendationService : IRecommendationService
         AuthenticationStateProvider authStateProvider,
         UserManager<ApplicationUser> userManager,
         TimeProvider time,
+        IMemoryCache cache,
         ILogger<RecommendationService> logger)
     {
         _db = db;
         _authStateProvider = authStateProvider;
         _userManager = userManager;
         _time = time;
+        _cache = cache;
         _logger = logger;
     }
+
+    // Aggregated in the database and cached, so it is not recomputed on every click.
+    private async Task<PopularitySnapshot> GetPopularityAsync() =>
+        (await _cache.GetOrCreateAsync(PopularityCacheKey, async entry =>
+        {
+            entry.AbsoluteExpirationRelativeToNow = PopularityCacheDuration;
+
+            var scores = await _db.CustomerInterests
+                .AsNoTracking()
+                .GroupBy(i => i.ItemId)
+                .Select(g => new
+                {
+                    ItemId = g.Key,
+                    Score = g.Sum(i =>
+                        i.Type == InteractionType.Purchase ? 5.0 :
+                        i.Type == InteractionType.Wishlist ? 3.0 : 1.0)
+                })
+                .ToDictionaryAsync(r => r.ItemId, r => r.Score);
+
+            return new PopularitySnapshot(scores, scores.Count > 0 ? scores.Values.Max() : 0);
+        }))!;
 
     private async Task<bool> CanAccessUserAsync(string userId)
     {
@@ -163,22 +194,9 @@ public class RecommendationService : IRecommendationService
             ? affinity.Values.Max()
             : 0;
 
-        // Aggregate popularity in the database instead of materializing every row.
-        var popularity = await _db.CustomerInterests
-            .AsNoTracking()
-            .GroupBy(i => i.ItemId)
-            .Select(g => new
-            {
-                ItemId = g.Key,
-                Score = g.Sum(i =>
-                    i.Type == InteractionType.Purchase ? 5.0 :
-                    i.Type == InteractionType.Wishlist ? 3.0 : 1.0)
-            })
-            .ToDictionaryAsync(r => r.ItemId, r => r.Score);
-
-        var maxPop = popularity.Count > 0
-            ? popularity.Values.Max()
-            : 0;
+        var snapshot = await GetPopularityAsync();
+        var popularity = snapshot.Scores;
+        var maxPop = snapshot.Max;
 
         var items = await _db.Items
             .AsNoTracking()

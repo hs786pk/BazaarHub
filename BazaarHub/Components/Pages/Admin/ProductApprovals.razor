@@ -2,6 +2,7 @@
 @attribute [Authorize(Roles = AppRoles.Admin)]
 @rendermode InteractiveServer
 @using BazaarHub.Models
+@using BazaarHub.Services
 
 <PageTitle>Product approvals</PageTitle>
 
@@ -46,8 +47,8 @@ else
                     </td>
                     <td style="min-width:260px;">
                         <strong>@item.Name</strong><br />
-                        <span class="meta">@item.SKU · @item.Condition@(item.Brand is null ? "" : " · " + item.Brand)</span>
-                        <p class="meta">@(item.Category ?? "General")@(item.Subcategory is null ? "" : " / " + item.Subcategory)</p>
+                        <span class="meta">@item.SKU Â· @item.Condition@(item.Brand is null ? "" : " Â· " + item.Brand)</span>
+                        <p class="meta">@CategoryRules.OrDefault(item.Category)@(item.Subcategory is null ? "" : " / " + item.Subcategory)</p>
                         @if (!string.IsNullOrWhiteSpace(item.ShortDescription))
                         {
                             <p>@item.ShortDescription</p>
