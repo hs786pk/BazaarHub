@@ -84,7 +84,6 @@ public sealed class ProductInput
             .ToList()
     };
 }
-
 public interface IProductService
 {
     Task<CatalogPage> GetCatalogPageAsync(string userId, string? search, string? category, int page, int pageSize);
@@ -105,8 +104,11 @@ public interface IProductService
     Task<List<Item>> GetPendingApprovalAsync(string adminId);
     Task<ProductResult> ApproveAsync(string adminId, int itemId);
     Task<ProductResult> RejectAsync(string adminId, int itemId, string reason);
-}
 
+    // Admin read helpers (no more direct DbContext on admin pages)
+    Task<List<Shop>> GetAllShopsAsync(string adminId);
+    Task<List<string>> GetCategorySuggestionsAsync(string adminId);
+}
 /// <summary>
 /// The only place pages change products. Identity comes from the authenticated
 /// server-side principal; the userId a component passes is only cross-checked.
@@ -843,5 +845,35 @@ public sealed class ProductService : IProductService
             existing.Stock = v.Stock;
             existing.IsActive = v.IsActive;
         }
+    }
+
+    public async Task<List<Shop>> GetAllShopsAsync(string adminId)
+    {
+        if (await AdminAsync(adminId) is null)
+            return new();
+
+        return await _db.Shops
+            .AsNoTracking()
+            .OrderBy(s => s.Name)
+            .ToListAsync();
+    }
+
+    public async Task<List<string>> GetCategorySuggestionsAsync(string adminId)
+    {
+        if (await AdminAsync(adminId) is null)
+            return new();
+
+        var raw = await _db.Items
+            .AsNoTracking()
+            .Where(i => i.Category != null && i.Category != "")
+            .Select(i => i.Category!)
+            .Distinct()
+            .ToListAsync();
+
+        return raw
+            .Select(CategoryRules.OrDefault)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(c => c)
+            .ToList();
     }
 }

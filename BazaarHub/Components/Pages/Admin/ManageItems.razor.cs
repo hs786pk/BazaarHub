@@ -2,15 +2,14 @@ using BazaarHub.Models;
 using BazaarHub.Services;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
-using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 
 namespace BazaarHub.Components.Pages.Admin
 {
     public partial class ManageItems
     {
-        // All product changes go through ProductService (validation, history rules,
-        // image cleanup). This page only reads shops and category suggestions directly.
+        // All product reads/writes go through ProductService (validation, history,
+        // image cleanup, admin checks). No direct ApplicationDbContext on this page.
         [Inject] private AuthenticationStateProvider AuthStateProvider { get; set; } = default!;
         [Inject] private IProductService Products { get; set; } = default!;
 
@@ -38,19 +37,13 @@ namespace BazaarHub.Components.Pages.Admin
             var state = await AuthStateProvider.GetAuthenticationStateAsync();
             adminId = state.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "";
 
-            shops = await DbContext.Shops.AsNoTracking().OrderBy(s => s.Name).ToListAsync();
+            shops = await Products.GetAllShopsAsync(adminId);
             await LoadCategorySuggestions();
         }
 
         private async Task LoadCategorySuggestions()
         {
-            categorySuggestions = await DbContext.Items
-                .AsNoTracking()
-                .Where(i => i.Category != null && i.Category != "")
-                .Select(i => i.Category!)
-                .Distinct()
-                .OrderBy(c => c)
-                .ToListAsync();
+            categorySuggestions = await Products.GetCategorySuggestionsAsync(adminId);
         }
 
         async Task LoadItems()
@@ -133,6 +126,7 @@ namespace BazaarHub.Components.Pages.Admin
             await LoadItems();
             await LoadCategorySuggestions();
         }
+
         async Task SubmitItem(int itemId)
         {
             Show(await Products.SubmitForApprovalAsync(adminId, itemId));

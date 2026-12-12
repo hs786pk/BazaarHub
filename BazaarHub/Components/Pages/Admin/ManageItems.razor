@@ -1,7 +1,6 @@
 @page "/admin/items"
 @attribute [Authorize(Roles = AppRoles.Admin)]
 @using BazaarHub.Models
-@inject ApplicationDbContext DbContext
 @rendermode InteractiveServer
 
 <PageTitle>Manage Items</PageTitle>
@@ -69,15 +68,21 @@
             {
                 <tr>
                     <td>@item.Id</td>
-                    <td>@item.Name</td>
+                    <td><input @bind="item.Name" class="form-control" /></td>
                     <td>@item.Status</td>
-                    <td><input @bind="item.SKU" class="form-control" style="width:130px;" /></td>
-                    <td><input @bind="item.Brand" class="form-control" style="width:130px;" /></td>
-                    <td style="min-width:240px;"><input @bind="item.ShortDescription" placeholder="Short description" class="form-control mb-1" /><textarea @bind="item.FullDescription" placeholder="Full description" class="form-control" rows="2"></textarea></td>
+                    <td><input @bind="item.SKU" class="form-control" /></td>
+                    <td><input @bind="item.Brand" class="form-control" /></td>
+                    <td>
+                        <input @bind="item.ShortDescription" class="form-control mb-1" placeholder="Short" />
+                        <textarea @bind="item.FullDescription" class="form-control" rows="2"></textarea>
+                    </td>
                     <td><input @bind="item.Price" class="form-control" style="width:100px;" /></td>
                     <td><input @bind="item.Stock" class="form-control" style="width:80px;" /></td>
                     <td>
-                        <div style="min-width:150px;"><input @bind="item.Category" list="category-list" placeholder="Category" class="form-control mb-1" /><input @bind="item.Subcategory" placeholder="Subcategory" class="form-control" /></div>
+                        <div style="min-width:150px;">
+                            <input @bind="item.Category" list="category-list" placeholder="Category" class="form-control mb-1" />
+                            <input @bind="item.Subcategory" placeholder="Subcategory" class="form-control" />
+                        </div>
                     </td>
                     <td>
                         <div style="display:flex; gap:0.5rem;">

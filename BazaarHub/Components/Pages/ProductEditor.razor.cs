@@ -115,9 +115,9 @@ namespace BazaarHub.Components.Pages
                 if (current is null)
                 {
                     var created = await Products.CreateAsync(userId, shopId, input);
-                    if (created.Ok && created.Item is not null)
+                    if (created.Ok && created.Value is not null)
                     {
-                        Nav.NavigateTo($"/shopkeeper/products/{created.Item.Id}");
+                        Nav.NavigateTo($"/shopkeeper/products/{created.Value.Id}");
                         return;
                     }
 
@@ -201,7 +201,7 @@ namespace BazaarHub.Components.Pages
             await Reload(resetForm: false);
 
             if (error is not null) Fail(uploaded > 0 ? $"{uploaded} uploaded. {error}" : error);
-            else Show(new ProductResult(true, $"{uploaded} image(s) uploaded."));
+            else Show(new Result<Item>(true, $"{uploaded} image(s) uploaded."));
         }
 
         private Task MakePrimary(int imageId) =>
@@ -210,7 +210,7 @@ namespace BazaarHub.Components.Pages
         private Task DeleteImage(int imageId) =>
             ImageAction(() => Products.DeleteImageAsync(userId, imageId));
 
-        private async Task ImageAction(Func<Task<ProductResult>> action)
+        private async Task ImageAction(Func<Task<Result<Item>>> action)
         {
             if (busy || current is null) return;
             busy = true;
@@ -237,7 +237,7 @@ namespace BazaarHub.Components.Pages
 
         private static string ImageUrl(ProductImage i) => ProductImageService.UrlFor(i.ThumbnailPath);
 
-        private void Show(ProductResult result)
+        private void Show(Result<Item> result)
         {
             message = result.Message;
             messageIsError = !result.Ok;
