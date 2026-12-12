@@ -1,8 +1,6 @@
 @page "/admin/shops"
 @attribute [Authorize(Roles = AppRoles.Admin)]
-@using Microsoft.EntityFrameworkCore
 @using BazaarHub.Models
-@inject ApplicationDbContext DbContext
 @rendermode InteractiveServer
 
 <PageTitle>Manage Shops</PageTitle>
@@ -18,6 +16,10 @@
 @if (errorMessage is not null)
 {
     <p style="color:red">@errorMessage</p>
+}
+@if (successMessage is not null)
+{
+    <p style="color:green">@successMessage</p>
 }
 
 <table class="table">
@@ -41,7 +43,7 @@
                     {
                         <div class="confirm-delete">
                             <span>Delete?</span>
-                            <button class="btn btn-sm btn-danger" @onclick="() => ConfirmDelete(shop)">Yes</button>
+                            <button class="btn btn-sm btn-danger" @onclick="() => ConfirmDelete(shop.Id)">Yes</button>
                             <button class="btn btn-sm btn-secondary" @onclick="CancelDelete">Cancel</button>
                         </div>
                     }
