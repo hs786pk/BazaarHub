@@ -163,7 +163,7 @@ builder.Services.AddScoped<
     BazaarHub.Services.RecommendationService>();
 
 builder.Services.AddScoped<IInventoryService, InventoryService>();
-
+builder.Services.AddScoped<ISaleService, SaleService>();
 
 builder.Services.AddScoped<
     BazaarHub.Services.IOrderService,

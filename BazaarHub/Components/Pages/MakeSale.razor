@@ -6,6 +6,7 @@
 @using Microsoft.EntityFrameworkCore
 @using BazaarHub.Data
 @using BazaarHub.Models
+@using BazaarHub.Services
 @inject ApplicationDbContext DbContext
 @inject UserManager<ApplicationUser> UserManager
 @rendermode InteractiveServer
@@ -44,7 +45,7 @@
                 <option value="0">-- Select option --</option>
                 @foreach (var v in variants)
                 {
-                    <option value="@v.Id">@VariantDisplay(v) (Rs. @v.Price, Stock: @v.Stock)</option>
+                    <option value="@v.Id">@CommerceRules.VariantLabel(v) (Rs. @v.Price, Stock: @v.Stock)</option>
                 }
             </select>
         }
