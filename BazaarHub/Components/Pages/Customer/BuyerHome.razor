@@ -64,7 +64,7 @@
         {
             <nav style="display:flex; gap:1rem; align-items:center; justify-content:center; margin-top:1.5rem;">
                 <button class="btn btn-outline-secondary" disabled="@(busy || page <= 1)" @onclick="() => GoToPage(page - 1)">Previous</button>
-                <span>Page @page of @TotalPages</span>
+                <span>Page @(page) of @TotalPages</span>
                 <button class="btn btn-outline-secondary" disabled="@(busy || page >= TotalPages)" @onclick="() => GoToPage(page + 1)">Next</button>
             </nav>
         }

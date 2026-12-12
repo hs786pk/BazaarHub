@@ -4,6 +4,8 @@ using BazaarHub.Services;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Forms;
+using Microsoft.EntityFrameworkCore;
+using System.Data.Common;
 using System.Security.Claims;
 
 namespace BazaarHub.Components.Pages
@@ -16,6 +18,7 @@ namespace BazaarHub.Components.Pages
         [Inject] private IProductService Products { get; set; } = default!;
         [Inject] private IShopAccessService ShopAccess { get; set; } = default!;
         [Inject] private NavigationManager Nav { get; set; } = default!;
+        [Inject] private ILogger<ProductEditor> Logger { get; set; } = default!;
 
         private string userId = string.Empty;
         private int lastKey = -1;
@@ -95,7 +98,7 @@ namespace BazaarHub.Components.Pages
             current = item;
             images = item.Images.OrderBy(i => i.SortOrder).ToList();
             if (resetForm)
-                input = ToInput(item);
+                input = ProductInput.FromItem(item);
         }
 
         private async Task Save()
@@ -107,9 +110,9 @@ namespace BazaarHub.Components.Pages
                 if (current is null)
                 {
                     var created = await Products.CreateAsync(userId, shopId, input);
-                    if (created.Ok && created.Item is not null)
+                    if (created.Ok && created.Value is not null)
                     {
-                        Nav.NavigateTo($"/shopkeeper/products/{created.Item.Id}");
+                        Nav.NavigateTo($"/shopkeeper/products/{created.Value.Id}");
                         return;
                     }
 
@@ -123,8 +126,12 @@ namespace BazaarHub.Components.Pages
 
                 Show(result);
             }
-            catch (Exception)
+            catch (OperationCanceledException)
             {
+            }
+            catch (Exception ex) when (ex is DbUpdateException or DbException)
+            {
+                Logger.LogError(ex, "Failed to save product {ItemId} for user {UserId}.", current?.Id, userId);
                 Fail("We could not save the product. Please try again.");
             }
             finally
@@ -133,7 +140,7 @@ namespace BazaarHub.Components.Pages
             }
         }
 
-        private async Task Submit()
+        private async Task SubmitForApproval()
         {
             if (busy || current is null) return;
             busy = true;
@@ -144,8 +151,12 @@ namespace BazaarHub.Components.Pages
                     await Reload(resetForm: false);
                 Show(result);
             }
-            catch (Exception)
+            catch (OperationCanceledException)
             {
+            }
+            catch (Exception ex) when (ex is DbUpdateException or DbException)
+            {
+                Logger.LogError(ex, "Failed to submit product {ItemId} for user {UserId}.", current.Id, userId);
                 Fail("We could not submit the product. Please try again.");
             }
             finally
@@ -154,7 +165,7 @@ namespace BazaarHub.Components.Pages
             }
         }
 
-        private async Task OnImagesSelected(InputFileChangeEventArgs e)
+        private async Task Upload(InputFileChangeEventArgs e)
         {
             if (busy || current is null) return;
             busy = true;
@@ -163,7 +174,7 @@ namespace BazaarHub.Components.Pages
                 var uploaded = 0;
                 string? error = null;
 
-                foreach (var file in e.GetMultipleFiles(10))
+                foreach (var file in e.GetMultipleFiles(ProductLimits.MaxImagesPerProduct))
                 {
                     if (file.Size > ValidationLimits.MaxImageBytes)
                     {
@@ -186,10 +197,14 @@ namespace BazaarHub.Components.Pages
                 if (error is not null)
                     Fail(error);
                 else if (uploaded > 0)
-                    Show(new ProductResult(true, $"{uploaded} image(s) uploaded."));
+                    Show(Result<Item>.Success($"{uploaded} image(s) uploaded."));
             }
-            catch (Exception)
+            catch (OperationCanceledException)
             {
+            }
+            catch (Exception ex) when (ex is DbUpdateException or DbException or IOException)
+            {
+                Logger.LogError(ex, "Failed to upload images for product {ItemId}, user {UserId}.", current.Id, userId);
                 Fail("We could not upload the image(s). Please try again.");
             }
             finally
@@ -198,18 +213,29 @@ namespace BazaarHub.Components.Pages
             }
         }
 
-        private async Task ImageAction(Func<Task<ProductResult>> action)
+        private Task MakePrimary(int imageId) =>
+            ImageAction(() => Products.SetPrimaryImageAsync(userId, current!.Id, imageId));
+
+        private Task DeleteImage(int imageId) =>
+            ImageAction(() => Products.DeleteImageAsync(userId, imageId));
+
+        private async Task ImageAction(Func<Task<Result<Item>>> action)
         {
             if (busy || current is null) return;
             busy = true;
+            var itemId = current.Id;
             try
             {
                 var result = await action();
                 await Reload(resetForm: false);
                 Show(result);
             }
-            catch (Exception)
+            catch (OperationCanceledException)
             {
+            }
+            catch (Exception ex) when (ex is DbUpdateException or DbException)
+            {
+                Logger.LogError(ex, "Failed to update an image on product {ItemId}, user {UserId}.", itemId, userId);
                 Fail("We could not update the image. Please try again.");
             }
             finally
@@ -225,7 +251,7 @@ namespace BazaarHub.Components.Pages
 
         private static string ImageUrl(ProductImage i) => ProductImageService.UrlFor(i.ThumbnailPath);
 
-        private void Show(ProductResult result)
+        private void Show(Result<Item> result)
         {
             message = result.Message;
             messageIsError = !result.Ok;
@@ -236,41 +262,5 @@ namespace BazaarHub.Components.Pages
             message = text;
             messageIsError = true;
         }
-
-        private static ProductInput ToInput(Item item) => new()
-        {
-            Name = item.Name,
-            SKU = item.SKU,
-            Brand = item.Brand,
-            ShortDescription = item.ShortDescription,
-            FullDescription = item.FullDescription,
-            Category = item.Category,
-            Subcategory = item.Subcategory,
-            Condition = item.Condition,
-            Price = item.Price,
-            Stock = item.Stock,
-            WeightGrams = item.WeightGrams,
-            LengthCm = item.LengthCm,
-            WidthCm = item.WidthCm,
-            HeightCm = item.HeightCm,
-            Attributes = item.Attributes
-                .OrderBy(a => a.Name)
-                .Select(a => new AttributeInput { Name = a.Name, Value = a.Value })
-                .ToList(),
-            Variants = item.Variants
-                .OrderBy(v => v.SKU)
-                .Select(v => new VariantInput
-                {
-                    SKU = v.SKU,
-                    Size = v.Size,
-                    Colour = v.Colour,
-                    Model = v.Model,
-                    Material = v.Material,
-                    Price = v.Price,
-                    Stock = v.Stock,
-                    IsActive = v.IsActive
-                })
-                .ToList()
-        };
     }
 }

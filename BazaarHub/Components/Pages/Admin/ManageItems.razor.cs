@@ -2,17 +2,16 @@ using BazaarHub.Models;
 using BazaarHub.Services;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
-using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 
 namespace BazaarHub.Components.Pages.Admin
 {
     public partial class ManageItems
     {
-        // All product changes go through ProductService (validation, history rules,
-        // image cleanup). This page only reads shops and category suggestions directly.
+        // Shops and category suggestions come from services, same as product changes.
         [Inject] private AuthenticationStateProvider AuthStateProvider { get; set; } = default!;
         [Inject] private IProductService Products { get; set; } = default!;
+        [Inject] private IShopService Shops { get; set; } = default!;
 
         List<Shop> shops = new();
         List<Item> items = new();
@@ -38,19 +37,13 @@ namespace BazaarHub.Components.Pages.Admin
             var state = await AuthStateProvider.GetAuthenticationStateAsync();
             adminId = state.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "";
 
-            shops = await DbContext.Shops.AsNoTracking().OrderBy(s => s.Name).ToListAsync();
+            shops = await Shops.GetAllAsync(adminId);
             await LoadCategorySuggestions();
         }
 
         private async Task LoadCategorySuggestions()
         {
-            categorySuggestions = await DbContext.Items
-                .AsNoTracking()
-                .Where(i => i.Category != null && i.Category != "")
-                .Select(i => i.Category!)
-                .Distinct()
-                .OrderBy(c => c)
-                .ToListAsync();
+            categorySuggestions = await Products.GetCategorySuggestionsAsync(adminId);
         }
 
         async Task LoadItems()

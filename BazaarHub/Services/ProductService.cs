@@ -88,6 +88,9 @@ public interface IProductService
     Task<CatalogPage> GetCatalogPageAsync(string userId, string? search, string? category, int page, int pageSize);
     Task<List<string>> GetCatalogCategoriesAsync(string userId);
 
+    /// <summary>Normalized categories already stored on any product. Admin item form only.</summary>
+    Task<List<string>> GetCategorySuggestionsAsync(string adminId);
+
     Task<List<Item>> GetMyProductsAsync(string userId);
     Task<List<Item>> GetShopProductsAsync(string adminId, int shopId);
     Task<Item?> GetForEditAsync(string userId, int itemId);
@@ -188,6 +191,27 @@ public sealed class ProductService : IProductService
             .ToList();
     }
 
+    public async Task<List<string>> GetCategorySuggestionsAsync(string adminId)
+    {
+        if (await AdminAsync(adminId) is null)
+            return new();
+
+        var raw = await _db.Items
+            .AsNoTracking()
+            .Where(i => i.Category != null && i.Category != "")
+            .Select(i => i.Category!)
+            .Distinct()
+            .ToListAsync();
+
+        return raw
+            .Select(c => CategoryRules.Normalize(c))
+            .Where(c => c is not null)
+            .Select(c => c!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(c => c)
+            .ToList();
+    }
+
     private async Task<bool> CanBrowseCatalogAsync(string userId)
     {
         return await _currentUser.GetVerifiedInRoleAsync(userId, AppRoles.Customer, AppRoles.Admin) is not null;
@@ -233,7 +257,7 @@ public sealed class ProductService : IProductService
             .Include(i => i.Shop)
             .Include(i => i.Images.Where(p => p.IsPrimary))
             .OrderByDescending(i => i.UpdatedAt)
-            .Take(500)
+            .Take(ValidationLimits.MaxMyProducts)
             .ToListAsync();
     }
 
@@ -279,7 +303,7 @@ public sealed class ProductService : IProductService
             .Include(i => i.Shop)
             .Include(i => i.Images.Where(p => p.IsPrimary))
             .OrderBy(i => i.UpdatedAt)
-            .Take(200)
+            .Take(ValidationLimits.MaxPendingApprovals)
             .ToListAsync();
     }
 

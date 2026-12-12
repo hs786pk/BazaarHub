@@ -1,10 +1,15 @@
 using BazaarHub.Models;
+using Microsoft.AspNetCore.Components;
+using Microsoft.EntityFrameworkCore;
+using System.Data.Common;
 using System.Security.Claims;
 
 namespace BazaarHub.Components.Pages
 {
     public partial class ShopOrders
     {
+        [Inject] private ILogger<ShopOrders> Logger { get; set; } = default!;
+
         private string userId = string.Empty;
         private string? message;
         private bool messageIsError;
@@ -41,8 +46,13 @@ namespace BazaarHub.Components.Pages
                 messageIsError = !result.Ok;
                 await Reload();
             }
-            catch (Exception)
+            catch (OperationCanceledException)
             {
+            }
+            catch (Exception ex) when (ex is DbUpdateException or DbException)
+            {
+                Logger.LogError(ex, "Failed to {Action} order {OrderId} for shopkeeper {UserId}.",
+                    fulfill ? "fulfill" : "cancel", orderId, userId);
                 message = "We could not update the order. Please try again.";
                 messageIsError = true;
             }
