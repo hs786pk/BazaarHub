@@ -8,13 +8,16 @@ using System.Security.Claims;
 
 namespace BazaarHub.Components.Pages
 {
-    public partial class MyProducts
+    public partial class MyProducts : IDisposable
     {
         private const int PageSize = 25;
 
         [Inject] private AuthenticationStateProvider AuthProvider { get; set; } = default!;
         [Inject] private IProductService Products { get; set; } = default!;
         [Inject] private ILogger<MyProducts> Logger { get; set; } = default!;
+
+        // Cancelled when the user leaves the page, so in-flight queries stop.
+        private readonly CancellationTokenSource cts = new();
 
         private string userId = string.Empty;
         private string? message;
@@ -27,6 +30,12 @@ namespace BazaarHub.Components.Pages
 
         private int TotalPages => Math.Max(1, (int)Math.Ceiling(totalItems / (double)PageSize));
 
+        public void Dispose()
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
+
         protected override async Task OnInitializedAsync()
         {
             var state = await AuthProvider.GetAuthenticationStateAsync();
@@ -37,7 +46,7 @@ namespace BazaarHub.Components.Pages
         private async Task Reload()
         {
             if (string.IsNullOrEmpty(userId)) return;
-            var result = await Products.GetMyProductsAsync(userId, page, PageSize);
+            var result = await Products.GetMyProductsAsync(userId, page, PageSize, cts.Token);
             products = result.Items;
             totalItems = result.Total;
             page = result.Page;
@@ -55,6 +64,10 @@ namespace BazaarHub.Components.Pages
                 message = null;
                 await Reload();
             }
+            catch (OperationCanceledException)
+            {
+                // Page was left.
+            }
             catch (Exception ex) when (ex is DbUpdateException or DbException)
             {
                 Logger.LogError(ex, "Failed to load products page {Page} for user {UserId}.", target, userId);
@@ -67,9 +80,9 @@ namespace BazaarHub.Components.Pages
             }
         }
 
-        private Task Submit(int id) => Run(() => Products.SubmitForApprovalAsync(userId, id));
-        private Task Deactivate(int id) => Run(() => Products.DeactivateAsync(userId, id));
-        private Task Reactivate(int id) => Run(() => Products.ReactivateAsync(userId, id));
+        private Task Submit(int id) => Run(() => Products.SubmitForApprovalAsync(userId, id, cts.Token));
+        private Task Deactivate(int id) => Run(() => Products.DeactivateAsync(userId, id, cts.Token));
+        private Task Reactivate(int id) => Run(() => Products.ReactivateAsync(userId, id, cts.Token));
 
         private void RequestDelete(int id)
         {
@@ -83,7 +96,7 @@ namespace BazaarHub.Components.Pages
         {
             if (pendingDeleteId != id) return;
             pendingDeleteId = null;
-            await Run(() => Products.DeleteAsync(userId, id));
+            await Run(() => Products.DeleteAsync(userId, id, cts.Token));
         }
 
         private async Task Run(Func<Task<Result<Item>>> action)
@@ -99,6 +112,7 @@ namespace BazaarHub.Components.Pages
             }
             catch (OperationCanceledException)
             {
+                // Page was left; unfinished changes are rolled back by the service.
             }
             catch (Exception ex) when (ex is DbUpdateException or DbException)
             {

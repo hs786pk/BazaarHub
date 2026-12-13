@@ -10,7 +10,7 @@ using System.Security.Claims;
 
 namespace BazaarHub.Components.Pages
 {
-    public partial class ProductEditor
+    public partial class ProductEditor : IDisposable
     {
         [Parameter] public int? Id { get; set; }
 
@@ -19,6 +19,9 @@ namespace BazaarHub.Components.Pages
         [Inject] private IShopAccessService ShopAccess { get; set; } = default!;
         [Inject] private NavigationManager Nav { get; set; } = default!;
         [Inject] private ILogger<ProductEditor> Logger { get; set; } = default!;
+
+        // Cancelled when the user leaves the page, so in-flight work (including uploads) stops.
+        private readonly CancellationTokenSource cts = new();
 
         private string userId = string.Empty;
         private int lastKey = -1;
@@ -49,6 +52,12 @@ namespace BazaarHub.Components.Pages
             _ => ""
         };
 
+        public void Dispose()
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
+
         protected override async Task OnParametersSetAsync()
         {
             var key = Id ?? 0;
@@ -78,7 +87,7 @@ namespace BazaarHub.Components.Pages
 
         private async Task LoadShops()
         {
-            shops = await ShopAccess.GetAssignedShopsAsync(userId);
+            shops = await ShopAccess.GetAssignedShopsAsync(userId, cts.Token);
 
             if (shops.Count == 1)
                 shopId = shops[0].Id;
@@ -87,7 +96,7 @@ namespace BazaarHub.Components.Pages
         // Ownership is checked by the service; a foreign product returns null.
         private async Task Reload(bool resetForm)
         {
-            var item = await Products.GetForEditAsync(userId, Id!.Value);
+            var item = await Products.GetForEditAsync(userId, Id!.Value, cts.Token);
             if (item is null)
             {
                 notFound = true;
@@ -109,7 +118,7 @@ namespace BazaarHub.Components.Pages
             {
                 if (current is null)
                 {
-                    var created = await Products.CreateAsync(userId, shopId, input);
+                    var created = await Products.CreateAsync(userId, shopId, input, cts.Token);
                     if (created.Ok && created.Value is not null)
                     {
                         Nav.NavigateTo($"/shopkeeper/products/{created.Value.Id}");
@@ -120,7 +129,7 @@ namespace BazaarHub.Components.Pages
                     return;
                 }
 
-                var result = await Products.UpdateAsync(userId, current.Id, input);
+                var result = await Products.UpdateAsync(userId, current.Id, input, cts.Token);
                 if (result.Ok)
                     await Reload(resetForm: true);
 
@@ -128,6 +137,7 @@ namespace BazaarHub.Components.Pages
             }
             catch (OperationCanceledException)
             {
+                // Page was left; an unfinished save is not committed.
             }
             catch (Exception ex) when (ex is DbUpdateException or DbException)
             {
@@ -146,13 +156,14 @@ namespace BazaarHub.Components.Pages
             busy = true;
             try
             {
-                var result = await Products.SubmitForApprovalAsync(userId, current.Id);
+                var result = await Products.SubmitForApprovalAsync(userId, current.Id, cts.Token);
                 if (result.Ok)
                     await Reload(resetForm: false);
                 Show(result);
             }
             catch (OperationCanceledException)
             {
+                // Page was left.
             }
             catch (Exception ex) when (ex is DbUpdateException or DbException)
             {
@@ -183,7 +194,7 @@ namespace BazaarHub.Components.Pages
                     }
 
                     await using var stream = file.OpenReadStream(ValidationLimits.MaxImageBytes);
-                    var result = await Products.AddImageAsync(userId, current.Id, stream);
+                    var result = await Products.AddImageAsync(userId, current.Id, stream, cts.Token);
                     if (!result.Ok)
                     {
                         error = result.Message;
@@ -201,6 +212,7 @@ namespace BazaarHub.Components.Pages
             }
             catch (OperationCanceledException)
             {
+                // Page was left; the service removes any partly written image files.
             }
             catch (Exception ex) when (ex is DbUpdateException or DbException or IOException)
             {
@@ -214,10 +226,10 @@ namespace BazaarHub.Components.Pages
         }
 
         private Task MakePrimary(int imageId) =>
-            ImageAction(() => Products.SetPrimaryImageAsync(userId, current!.Id, imageId));
+            ImageAction(() => Products.SetPrimaryImageAsync(userId, current!.Id, imageId, cts.Token));
 
         private Task DeleteImage(int imageId) =>
-            ImageAction(() => Products.DeleteImageAsync(userId, imageId));
+            ImageAction(() => Products.DeleteImageAsync(userId, imageId, cts.Token));
 
         private async Task ImageAction(Func<Task<Result<Item>>> action)
         {
@@ -232,6 +244,7 @@ namespace BazaarHub.Components.Pages
             }
             catch (OperationCanceledException)
             {
+                // Page was left; the service restores the product status if needed.
             }
             catch (Exception ex) when (ex is DbUpdateException or DbException)
             {

@@ -6,12 +6,16 @@ using System.Security.Claims;
 
 namespace BazaarHub.Components.Pages.Admin
 {
-    public partial class ManageItems
+    public partial class ManageItems : IDisposable
     {
         // Shops and category suggestions come from services, same as product changes.
         [Inject] private AuthenticationStateProvider AuthStateProvider { get; set; } = default!;
         [Inject] private IProductService Products { get; set; } = default!;
         [Inject] private IShopService Shops { get; set; } = default!;
+
+        // Cancelled when the admin leaves the page. Blazor ignores the cancelled
+        // task of an event handler, so no extra catch is needed here.
+        private readonly CancellationTokenSource cts = new();
 
         List<Shop> shops = new();
         List<Item> items = new();
@@ -32,6 +36,12 @@ namespace BazaarHub.Components.Pages.Admin
         string adminId = "";
         int? pendingDeleteItemId;
 
+        public void Dispose()
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
+
         protected override async Task OnInitializedAsync()
         {
             var state = await AuthStateProvider.GetAuthenticationStateAsync();
@@ -43,13 +53,13 @@ namespace BazaarHub.Components.Pages.Admin
 
         private async Task LoadCategorySuggestions()
         {
-            categorySuggestions = await Products.GetCategorySuggestionsAsync(adminId);
+            categorySuggestions = await Products.GetCategorySuggestionsAsync(adminId, cts.Token);
         }
 
         async Task LoadItems()
         {
             items = selectedShopId > 0
-                ? await Products.GetShopProductsAsync(adminId, selectedShopId)
+                ? await Products.GetShopProductsAsync(adminId, selectedShopId, cts.Token)
                 : new();
         }
 
@@ -86,7 +96,7 @@ namespace BazaarHub.Components.Pages.Admin
                 Subcategory = newItemSubcategory,
                 Price = price,
                 Stock = stock
-            });
+            }, cts.Token);
 
             Show(result);
             if (!result.Ok)
@@ -104,7 +114,7 @@ namespace BazaarHub.Components.Pages.Admin
             errorMessage = successMessage = null;
 
             // Start from the stored product so variants and attributes are preserved.
-            var stored = await Products.GetForEditAsync(adminId, row.Id);
+            var stored = await Products.GetForEditAsync(adminId, row.Id, cts.Token);
             if (stored is null)
             {
                 errorMessage = "The item was not found.";
@@ -121,14 +131,15 @@ namespace BazaarHub.Components.Pages.Admin
             input.Price = row.Price;
             input.Stock = row.Stock;
 
-            Show(await Products.UpdateAsync(adminId, row.Id, input));
+            Show(await Products.UpdateAsync(adminId, row.Id, input, cts.Token));
 
             await LoadItems();
             await LoadCategorySuggestions();
         }
+
         async Task SubmitItem(int itemId)
         {
-            Show(await Products.SubmitForApprovalAsync(adminId, itemId));
+            Show(await Products.SubmitForApprovalAsync(adminId, itemId, cts.Token));
             await LoadItems();
         }
 
@@ -146,7 +157,7 @@ namespace BazaarHub.Components.Pages.Admin
                 return;
 
             pendingDeleteItemId = null;
-            Show(await Products.DeleteAsync(adminId, itemId));
+            Show(await Products.DeleteAsync(adminId, itemId, cts.Token));
             await LoadItems();
         }
     }

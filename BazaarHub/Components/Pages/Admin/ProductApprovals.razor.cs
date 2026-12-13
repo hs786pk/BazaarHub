@@ -8,13 +8,16 @@ using System.Security.Claims;
 
 namespace BazaarHub.Components.Pages.Admin
 {
-    public partial class ProductApprovals
+    public partial class ProductApprovals : IDisposable
     {
         private const int PageSize = 20;
 
         [Inject] private AuthenticationStateProvider AuthProvider { get; set; } = default!;
         [Inject] private IProductService Products { get; set; } = default!;
         [Inject] private ILogger<ProductApprovals> Logger { get; set; } = default!;
+
+        // Cancelled when the user leaves the page, so in-flight queries stop.
+        private readonly CancellationTokenSource cts = new();
 
         private string userId = string.Empty;
         private string? message;
@@ -28,6 +31,12 @@ namespace BazaarHub.Components.Pages.Admin
 
         private int TotalPages => Math.Max(1, (int)Math.Ceiling(totalItems / (double)PageSize));
 
+        public void Dispose()
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
+
         protected override async Task OnInitializedAsync()
         {
             var state = await AuthProvider.GetAuthenticationStateAsync();
@@ -38,7 +47,7 @@ namespace BazaarHub.Components.Pages.Admin
         private async Task Reload()
         {
             if (string.IsNullOrEmpty(userId)) return;
-            var result = await Products.GetPendingApprovalAsync(userId, currentPage, PageSize);
+            var result = await Products.GetPendingApprovalAsync(userId, currentPage, PageSize, cts.Token);
             products = result.Items;
             totalItems = result.Total;
             currentPage = result.Page;
@@ -56,6 +65,10 @@ namespace BazaarHub.Components.Pages.Admin
                 message = null;
                 await Reload();
             }
+            catch (OperationCanceledException)
+            {
+                // Page was left.
+            }
             catch (Exception ex) when (ex is DbUpdateException or DbException)
             {
                 Logger.LogError(ex, "Failed to load approvals page {Page} for admin {UserId}.", target, userId);
@@ -68,7 +81,7 @@ namespace BazaarHub.Components.Pages.Admin
             }
         }
 
-        private Task Approve(int id) => Run(() => Products.ApproveAsync(userId, id));
+        private Task Approve(int id) => Run(() => Products.ApproveAsync(userId, id, cts.Token));
 
         private void StartReject(int id)
         {
@@ -83,7 +96,7 @@ namespace BazaarHub.Components.Pages.Admin
         {
             if (rejectingId != id) return;
 
-            if (await Run(() => Products.RejectAsync(userId, id, rejectReason)))
+            if (await Run(() => Products.RejectAsync(userId, id, rejectReason, cts.Token)))
                 rejectingId = null;
         }
 
