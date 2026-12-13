@@ -8,7 +8,7 @@ using System.Security.Claims;
 
 namespace BazaarHub.Components.Pages.Customer
 {
-    public partial class BuyerHome
+    public partial class BuyerHome : IDisposable
     {
         private const int PageSize = 24;
 
@@ -17,6 +17,9 @@ namespace BazaarHub.Components.Pages.Customer
         [Inject] private IOrderService Orders { get; set; } = default!;
         [Inject] private IProductService Products { get; set; } = default!;
         [Inject] private ILogger<BuyerHome> Logger { get; set; } = default!;
+
+        // Cancelled when the user leaves the page, so in-flight queries stop.
+        private readonly CancellationTokenSource cts = new();
 
         private string userId = string.Empty;
         private string search = string.Empty;
@@ -39,14 +42,27 @@ namespace BazaarHub.Components.Pages.Customer
         private List<CatalogPiece> FloorPieces =>
             items.Select((item, i) => new CatalogPiece(item, null, (page - 1) * PageSize + i + 1)).ToList();
 
+        public void Dispose()
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
+
         protected override async Task OnInitializedAsync()
         {
             var state = await AuthProvider.GetAuthenticationStateAsync();
             userId = state.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
 
-            categories = await Products.GetCatalogCategoriesAsync(userId);
-            await LoadCatalog();
-            await LoadRecommendations();
+            try
+            {
+                categories = await Products.GetCatalogCategoriesAsync(userId);
+                await LoadCatalog();
+                await LoadRecommendations();
+            }
+            catch (OperationCanceledException)
+            {
+                // Page was left; nothing to show.
+            }
         }
 
         private async Task LoadCatalog()
@@ -91,7 +107,7 @@ namespace BazaarHub.Components.Pages.Customer
 
         private async Task LoadRecommendations()
         {
-            recommended = await Recommender.GetRecommendationsAsync(userId, 8);
+            recommended = await Recommender.GetRecommendationsAsync(userId, 8, cts.Token);
         }
 
         private Task RecordView(Item item) => Act(item, InteractionType.View);
@@ -107,7 +123,7 @@ namespace BazaarHub.Components.Pages.Customer
             busy = true;
             try
             {
-                await Recommender.RecordAsync(userId, item.Id, type);
+                await Recommender.RecordAsync(userId, item.Id, type, cts.Token);
 
                 messageIsError = false;
                 message = type switch
@@ -120,6 +136,7 @@ namespace BazaarHub.Components.Pages.Customer
             }
             catch (OperationCanceledException)
             {
+                // Page was left.
             }
             catch (Exception ex) when (ex is DbUpdateException or DbException)
             {
@@ -140,7 +157,7 @@ namespace BazaarHub.Components.Pages.Customer
             busy = true;
             try
             {
-                var result = await Orders.PlaceAsync(userId, request.Item.Id, 1, request.VariantId);
+                var result = await Orders.PlaceAsync(userId, request.Item.Id, 1, request.VariantId, cts.Token);
                 message = result.Message;
                 messageIsError = !result.Ok;
 
@@ -149,6 +166,7 @@ namespace BazaarHub.Components.Pages.Customer
             }
             catch (OperationCanceledException)
             {
+                // Page was left; an uncommitted order is rolled back by the service.
             }
             catch (Exception ex) when (ex is DbUpdateException or DbException)
             {

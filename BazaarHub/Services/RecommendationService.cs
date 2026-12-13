@@ -9,8 +9,8 @@ public record ScoredItem(Item Item, double Score, string Reason);
 
 public interface IRecommendationService
 {
-    Task RecordAsync(string userId, int itemId, InteractionType type);
-    Task<List<ScoredItem>> GetRecommendationsAsync(string userId, int take = 12);
+    Task RecordAsync(string userId, int itemId, InteractionType type, CancellationToken ct = default);
+    Task<List<ScoredItem>> GetRecommendationsAsync(string userId, int take = 12, CancellationToken ct = default);
 }
 
 public class RecommendationService : IRecommendationService
@@ -53,7 +53,8 @@ public class RecommendationService : IRecommendationService
     }
 
     // Aggregated in the database and cached, so it is not recomputed on every click.
-    private async Task<PopularitySnapshot> GetPopularityAsync(ApplicationDbContext db) =>
+    // A cancelled computation throws, so nothing partial is ever cached.
+    private async Task<PopularitySnapshot> GetPopularityAsync(ApplicationDbContext db, CancellationToken ct) =>
         (await _cache.GetOrCreateAsync(PopularityCacheKey, async entry =>
         {
             entry.AbsoluteExpirationRelativeToNow = PopularityCacheDuration;
@@ -68,7 +69,7 @@ public class RecommendationService : IRecommendationService
                         i.Type == InteractionType.Purchase ? 5.0 :
                         i.Type == InteractionType.Wishlist ? 3.0 : 1.0)
                 })
-                .ToDictionaryAsync(r => r.ItemId, r => r.Score);
+                .ToDictionaryAsync(r => r.ItemId, r => r.Score, ct);
 
             return new PopularitySnapshot(scores, scores.Count > 0 ? scores.Values.Max() : 0);
         }))!;
@@ -76,7 +77,7 @@ public class RecommendationService : IRecommendationService
     private async Task<bool> CanAccessUserAsync(string userId) =>
         await _currentUser.GetVerifiedInRoleAsync(userId, AppRoles.Customer, AppRoles.Admin) is not null;
 
-    public async Task RecordAsync(string userId, int itemId, InteractionType type)
+    public async Task RecordAsync(string userId, int itemId, InteractionType type, CancellationToken ct = default)
     {
         if (!await CanAccessUserAsync(userId))
             return;
@@ -87,11 +88,11 @@ public class RecommendationService : IRecommendationService
 
         try
         {
-            await using var db = await _dbFactory.CreateDbContextAsync();
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
             var item = await db.Items
                 .AsNoTracking()
-                .FirstOrDefaultAsync(i => i.Id == itemId && i.Status == ProductStatus.Active);
+                .FirstOrDefaultAsync(i => i.Id == itemId && i.Status == ProductStatus.Active, ct);
             if (item is null)
                 return;
 
@@ -100,7 +101,7 @@ public class RecommendationService : IRecommendationService
             var since = now.AddMinutes(-5);
             if (await db.CustomerInterests.AnyAsync(i =>
                     i.UserId == userId && i.ItemId == itemId &&
-                    i.Type == type && i.CreatedAt > since))
+                    i.Type == type && i.CreatedAt > since, ct))
                 return;
 
             db.CustomerInterests.Add(new CustomerInterest
@@ -112,7 +113,7 @@ public class RecommendationService : IRecommendationService
                 CreatedAt = now
             });
 
-            await db.SaveChangesAsync();
+            await db.SaveChangesAsync(ct);
         }
         catch (Exception ex) when (ex is DbUpdateException or System.Data.Common.DbException)
         {
@@ -125,7 +126,8 @@ public class RecommendationService : IRecommendationService
         }
     }
 
-    public async Task<List<ScoredItem>> GetRecommendationsAsync(string userId, int take = 12)
+    public async Task<List<ScoredItem>> GetRecommendationsAsync(
+        string userId, int take = 12, CancellationToken ct = default)
     {
         if (!await CanAccessUserAsync(userId))
             return new List<ScoredItem>();
@@ -134,7 +136,7 @@ public class RecommendationService : IRecommendationService
 
         var now = _time.GetUtcNow().UtcDateTime;
 
-        await using var db = await _dbFactory.CreateDbContextAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
         var history = await db.CustomerInterests
             .AsNoTracking()
@@ -142,7 +144,7 @@ public class RecommendationService : IRecommendationService
             .OrderByDescending(i => i.CreatedAt)
             .Take(ValidationLimits.MaxRecommendationHistory)
             .Select(i => new { i.Category, i.Type, i.CreatedAt })
-            .ToListAsync();
+            .ToListAsync(ct);
 
         var affinity = new Dictionary<string, double>(
             StringComparer.OrdinalIgnoreCase);
@@ -161,7 +163,7 @@ public class RecommendationService : IRecommendationService
             ? affinity.Values.Max()
             : 0;
 
-        var snapshot = await GetPopularityAsync(db);
+        var snapshot = await GetPopularityAsync(db, ct);
         var popularity = snapshot.Scores;
         var maxPop = snapshot.Max;
 
@@ -175,7 +177,7 @@ public class RecommendationService : IRecommendationService
             .OrderByDescending(i => i.Stock > 0)
             .ThenBy(i => i.Name)
             .Take(ValidationLimits.MaxRecommendationCandidates)
-            .ToListAsync();
+            .ToListAsync(ct);
         var hasHistory = maxAffinity > 0;
 
         var scored = items.Select(item =>

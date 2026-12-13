@@ -6,9 +6,12 @@ using System.Security.Claims;
 
 namespace BazaarHub.Components.Pages
 {
-    public partial class ShopOrders
+    public partial class ShopOrders : IDisposable
     {
         [Inject] private ILogger<ShopOrders> Logger { get; set; } = default!;
+
+        // Cancelled when the user leaves the page, so in-flight queries stop.
+        private readonly CancellationTokenSource cts = new();
 
         private string userId = string.Empty;
         private string? message;
@@ -16,17 +19,31 @@ namespace BazaarHub.Components.Pages
         private bool busy;
         private List<Order> orders = new();
 
+        public void Dispose()
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
+
         protected override async Task OnInitializedAsync()
         {
             var state = await AuthProvider.GetAuthenticationStateAsync();
             userId = state.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
-            await Reload();
+
+            try
+            {
+                await Reload();
+            }
+            catch (OperationCanceledException)
+            {
+                // Page was left; nothing to show.
+            }
         }
 
         private async Task Reload()
         {
             if (string.IsNullOrEmpty(userId)) return;
-            orders = await Orders.GetForShopkeeperAsync(userId);
+            orders = await Orders.GetForShopkeeperAsync(userId, cts.Token);
         }
 
         private async Task Fulfill(int orderId) => await Act(orderId, fulfill: true);
@@ -40,14 +57,15 @@ namespace BazaarHub.Components.Pages
             try
             {
                 var result = fulfill
-                    ? await Orders.FulfillAsync(userId, orderId)
-                    : await Orders.CancelByShopkeeperAsync(userId, orderId);
+                    ? await Orders.FulfillAsync(userId, orderId, cts.Token)
+                    : await Orders.CancelByShopkeeperAsync(userId, orderId, cts.Token);
                 message = result.Message;
                 messageIsError = !result.Ok;
                 await Reload();
             }
             catch (OperationCanceledException)
             {
+                // Page was left; an uncommitted status change is rolled back by the service.
             }
             catch (Exception ex) when (ex is DbUpdateException or DbException)
             {
