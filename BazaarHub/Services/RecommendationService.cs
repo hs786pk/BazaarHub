@@ -167,17 +167,7 @@ public class RecommendationService : IRecommendationService
         var popularity = snapshot.Scores;
         var maxPop = snapshot.Max;
 
-        var items = await db.Items
-            .AsNoTracking()
-            .Where(i => i.Status == ProductStatus.Active)
-            .Include(i => i.Images.Where(p => p.IsPrimary))
-            .Include(i => i.Variants.Where(v => v.IsActive))
-            .Include(i => i.Attributes)
-            .AsSplitQuery()
-            .OrderByDescending(i => i.Stock > 0)
-            .ThenBy(i => i.Name)
-            .Take(ValidationLimits.MaxRecommendationCandidates)
-            .ToListAsync(ct);
+        var items = await LoadCandidatesAsync(db, affinity, popularity, take, ct);
         var hasHistory = maxAffinity > 0;
 
         var scored = items.Select(item =>
@@ -214,4 +204,80 @@ public class RecommendationService : IRecommendationService
             .Take(take)
             .ToList();
     }
+
+    // Candidates come from the database: the most popular items, items in the buyer's
+    // favourite categories, and (only if still short) in-stock items to fill the list.
+    private static async Task<List<Item>> LoadCandidatesAsync(
+        ApplicationDbContext db,
+        Dictionary<string, double> affinity,
+        Dictionary<int, double> popularity,
+        int take,
+        CancellationToken ct)
+    {
+        var candidates = new Dictionary<int, Item>();
+
+        var popularIds = popularity
+            .OrderByDescending(p => p.Value)
+            .Take(ValidationLimits.MaxRecommendationPopular)
+            .Select(p => p.Key)
+            .ToList();
+
+        if (popularIds.Count > 0)
+        {
+            foreach (var item in await ActiveItems(db)
+                         .Where(i => popularIds.Contains(i.Id))
+                         .ToListAsync(ct))
+                candidates[item.Id] = item;
+        }
+
+        var topCategories = affinity
+            .OrderByDescending(a => a.Value)
+            .Take(ValidationLimits.MaxRecommendationCategories)
+            .Select(a => a.Key)
+            .ToList();
+
+        if (topCategories.Count > 0)
+        {
+            var includeDefault = topCategories.Any(CategoryRules.IsDefault);
+            var named = topCategories.Where(c => !CategoryRules.IsDefault(c)).ToList();
+
+            foreach (var item in await ActiveItems(db)
+                         .Where(i =>
+                             (includeDefault &&
+                              (i.Category == null || i.Category == "" || i.Category == CategoryRules.Default)) ||
+                             (i.Category != null && named.Contains(i.Category)))
+                         .OrderByDescending(i => i.Stock > 0)
+                         .ThenBy(i => i.Name)
+                         .ThenBy(i => i.Id)
+                         .Take(ValidationLimits.MaxRecommendationCandidates)
+                         .ToListAsync(ct))
+                candidates[item.Id] = item;
+        }
+
+        var missing = take - candidates.Count;
+        if (missing > 0)
+        {
+            var known = candidates.Keys.ToList();
+
+            foreach (var item in await ActiveItems(db)
+                         .Where(i => !known.Contains(i.Id))
+                         .OrderByDescending(i => i.Stock > 0)
+                         .ThenBy(i => i.Name)
+                         .ThenBy(i => i.Id)
+                         .Take(missing)
+                         .ToListAsync(ct))
+                candidates[item.Id] = item;
+        }
+
+        return candidates.Values.ToList();
+    }
+
+    private static IQueryable<Item> ActiveItems(ApplicationDbContext db) =>
+        db.Items
+            .AsNoTracking()
+            .Where(i => i.Status == ProductStatus.Active)
+            .Include(i => i.Images.Where(p => p.IsPrimary))
+            .Include(i => i.Variants.Where(v => v.IsActive))
+            .Include(i => i.Attributes)
+            .AsSplitQuery();
 }

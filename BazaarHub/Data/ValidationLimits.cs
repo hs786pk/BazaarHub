@@ -26,6 +26,10 @@ public static class ValidationLimits
     public const int MaxOrdersPerList = 200;
     public const int MaxRecommendationHistory = 200;
     public const int MaxRecommendationCandidates = 500;
+
+    public const int MaxRecommendationCategories = 5;
+    public const int MaxRecommendationPopular = 100;
+
     public const int MaxRecommendationsPerRequest = 50;
     public const int MaxShopProducts = 1000;
 
