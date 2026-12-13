@@ -2,6 +2,8 @@ using BazaarHub.Models;
 using BazaarHub.Services;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.EntityFrameworkCore;
+using System.Data.Common;
 using System.Security.Claims;
 
 namespace BazaarHub.Components.Pages.Admin
@@ -12,9 +14,9 @@ namespace BazaarHub.Components.Pages.Admin
         [Inject] private AuthenticationStateProvider AuthStateProvider { get; set; } = default!;
         [Inject] private IProductService Products { get; set; } = default!;
         [Inject] private IShopService Shops { get; set; } = default!;
+        [Inject] private ILogger<ManageItems> Logger { get; set; } = default!;
 
-        // Cancelled when the admin leaves the page. Blazor ignores the cancelled
-        // task of an event handler, so no extra catch is needed here.
+        // Cancelled when the admin leaves the page.
         private readonly CancellationTokenSource cts = new();
 
         List<Shop> shops = new();
@@ -47,8 +49,31 @@ namespace BazaarHub.Components.Pages.Admin
             var state = await AuthStateProvider.GetAuthenticationStateAsync();
             adminId = state.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "";
 
-            shops = await Shops.GetAllAsync(adminId);
-            await LoadCategorySuggestions();
+            await Guard(async () =>
+            {
+                shops = await Shops.GetAllAsync(adminId, cts.Token);
+                await LoadCategorySuggestions();
+            });
+        }
+
+        // Ignores a cancel caused by leaving the page and turns database
+        // failures into a logged, user-friendly message.
+        private async Task Guard(Func<Task> action)
+        {
+            try
+            {
+                await action();
+            }
+            catch (OperationCanceledException)
+            {
+                // Page was left.
+            }
+            catch (Exception ex) when (ex is DbUpdateException or DbException)
+            {
+                Logger.LogError(ex, "Item management action failed for admin {AdminId}.", adminId);
+                successMessage = null;
+                errorMessage = "Something went wrong while saving. Please try again.";
+            }
         }
 
         private async Task LoadCategorySuggestions()
@@ -56,12 +81,23 @@ namespace BazaarHub.Components.Pages.Admin
             categorySuggestions = await Products.GetCategorySuggestionsAsync(adminId, cts.Token);
         }
 
-        async Task LoadItems()
+        Task LoadItems() => Guard(LoadItemsCore);
+
+        Task AddItem() => Guard(AddItemCore);
+
+        Task UpdateItem(Item row) => Guard(() => UpdateItemCore(row));
+
+        Task SubmitItem(int itemId) => Guard(() => SubmitItemCore(itemId));
+
+        Task ConfirmDeleteItem(int itemId) => Guard(() => ConfirmDeleteItemCore(itemId));
+
+        void RequestDeleteItem(int itemId)
         {
-            items = selectedShopId > 0
-                ? await Products.GetShopProductsAsync(adminId, selectedShopId, cts.Token)
-                : new();
+            pendingDeleteItemId = itemId;
+            errorMessage = successMessage = null;
         }
+
+        void CancelDeleteItem() => pendingDeleteItemId = null;
 
         private void Show(Result<Item> result)
         {
@@ -69,7 +105,14 @@ namespace BazaarHub.Components.Pages.Admin
             successMessage = result.Ok ? result.Message : null;
         }
 
-        async Task AddItem()
+        async Task LoadItemsCore()
+        {
+            items = selectedShopId > 0
+                ? await Products.GetShopProductsAsync(adminId, selectedShopId, cts.Token)
+                : new();
+        }
+
+        async Task AddItemCore()
         {
             errorMessage = successMessage = null;
 
@@ -105,11 +148,11 @@ namespace BazaarHub.Components.Pages.Admin
             newItemName = newItemPrice = newItemStock = newItemCategory = newItemSubcategory = "";
             newItemSku = newItemBrand = newItemShortDescription = newItemFullDescription = "";
 
-            await LoadItems();
+            await LoadItemsCore();
             await LoadCategorySuggestions();
         }
 
-        async Task UpdateItem(Item row)
+        async Task UpdateItemCore(Item row)
         {
             errorMessage = successMessage = null;
 
@@ -133,32 +176,24 @@ namespace BazaarHub.Components.Pages.Admin
 
             Show(await Products.UpdateAsync(adminId, row.Id, input, cts.Token));
 
-            await LoadItems();
+            await LoadItemsCore();
             await LoadCategorySuggestions();
         }
 
-        async Task SubmitItem(int itemId)
+        async Task SubmitItemCore(int itemId)
         {
             Show(await Products.SubmitForApprovalAsync(adminId, itemId, cts.Token));
-            await LoadItems();
+            await LoadItemsCore();
         }
 
-        void RequestDeleteItem(int itemId)
-        {
-            pendingDeleteItemId = itemId;
-            errorMessage = successMessage = null;
-        }
-
-        void CancelDeleteItem() => pendingDeleteItemId = null;
-
-        async Task ConfirmDeleteItem(int itemId)
+        async Task ConfirmDeleteItemCore(int itemId)
         {
             if (pendingDeleteItemId != itemId)
                 return;
 
             pendingDeleteItemId = null;
             Show(await Products.DeleteAsync(adminId, itemId, cts.Token));
-            await LoadItems();
+            await LoadItemsCore();
         }
     }
 }

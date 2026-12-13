@@ -55,7 +55,7 @@ namespace BazaarHub.Components.Pages.Customer
 
             try
             {
-                categories = await Products.GetCatalogCategoriesAsync(userId);
+                categories = await Products.GetCatalogCategoriesAsync(userId, cts.Token);
                 await LoadCatalog();
                 await LoadRecommendations();
             }
@@ -63,41 +63,48 @@ namespace BazaarHub.Components.Pages.Customer
             {
                 // Page was left; nothing to show.
             }
+            catch (Exception ex) when (ex is DbUpdateException or DbException)
+            {
+                Logger.LogError(ex, "Failed to load the storefront for user {UserId}.", userId);
+                messageIsError = true;
+                message = "We could not load the shop. Please refresh the page.";
+            }
         }
 
         private async Task LoadCatalog()
         {
-            var result = await Products.GetCatalogPageAsync(userId, search, selectedCategory, page, PageSize);
+            var result = await Products.GetCatalogPageAsync(
+                userId, search, selectedCategory, page, PageSize, cts.Token);
             items = result.Items;
             totalItems = result.Total;
             page = result.Page;
         }
 
-        private async Task ApplyFilters()
+        private Task ApplyFilters() => Browse(1);
+
+        private Task GoToPage(int target) =>
+            target < 1 || target > TotalPages ? Task.CompletedTask : Browse(target);
+
+        // Reloads the catalog at the given page, with one busy guard for filters and paging.
+        private async Task Browse(int targetPage)
         {
             if (busy) return;
 
             busy = true;
             try
             {
-                page = 1;
+                page = targetPage;
                 await LoadCatalog();
             }
-            finally
+            catch (OperationCanceledException)
             {
-                busy = false;
+                // Page was left.
             }
-        }
-
-        private async Task GoToPage(int target)
-        {
-            if (busy || target < 1 || target > TotalPages) return;
-
-            busy = true;
-            try
+            catch (Exception ex) when (ex is DbUpdateException or DbException)
             {
-                page = target;
-                await LoadCatalog();
+                Logger.LogError(ex, "Failed to load catalog page {Page} for user {UserId}.", targetPage, userId);
+                messageIsError = true;
+                message = "We could not load the products. Please try again.";
             }
             finally
             {
