@@ -7,6 +7,7 @@ namespace BazaarHub.Services;
 /// <summary>
 /// Single place that turns the server-side principal into a user and checks roles.
 /// A user id passed in by a page is only ever compared with the signed-in user, never trusted.
+/// Identity lookups run in their own DI scope, so they never share the circuit's DbContext.
 /// </summary>
 public interface ICurrentUserService
 {
@@ -27,16 +28,20 @@ public interface ICurrentUserService
 
 public sealed class CurrentUserService(
     AuthenticationStateProvider authProvider,
-    UserManager<ApplicationUser> userManager,
+    IServiceScopeFactory scopeFactory,
     ILogger<CurrentUserService> logger) : ICurrentUserService
 {
     public async Task<ApplicationUser?> GetCurrentAsync()
     {
         var state = await authProvider.GetAuthenticationStateAsync();
 
-        return state.User.Identity?.IsAuthenticated == true
-            ? await userManager.GetUserAsync(state.User)
-            : null;
+        if (state.User.Identity?.IsAuthenticated != true)
+            return null;
+
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+
+        return await userManager.GetUserAsync(state.User);
     }
 
     public async Task<ApplicationUser?> GetVerifiedAsync(string? claimedUserId)
@@ -60,8 +65,13 @@ public sealed class CurrentUserService(
     public async Task<ApplicationUser?> GetVerifiedInRoleAsync(string? claimedUserId, params string[] roles) =>
         await RequireRoleAsync(await GetVerifiedAsync(claimedUserId), roles);
 
-    public Task<bool> IsInRoleAsync(ApplicationUser user, string role) =>
-        userManager.IsInRoleAsync(user, role);
+    public async Task<bool> IsInRoleAsync(ApplicationUser user, string role)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+
+        return await userManager.IsInRoleAsync(user, role);
+    }
 
     private async Task<ApplicationUser?> RequireRoleAsync(ApplicationUser? user, string[] roles)
     {
@@ -69,7 +79,7 @@ public sealed class CurrentUserService(
             return null;
 
         foreach (var role in roles)
-            if (await userManager.IsInRoleAsync(user, role))
+            if (await IsInRoleAsync(user, role))
                 return user;
 
         logger.LogWarning("Access denied: user {UserId} lacks any of the roles {Roles}.", user.Id, string.Join('/', roles));

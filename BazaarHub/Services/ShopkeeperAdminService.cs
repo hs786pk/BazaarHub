@@ -26,10 +26,11 @@ public interface IShopkeeperAdminService
 /// <summary>
 /// Admin-only shopkeeper account and assignment operations.
 /// Pages must not touch the DbContext or UserManager for these actions.
+/// Each operation gets its own DI scope, so UserManager and the DbContext share
+/// one short-lived context and one transaction.
 /// </summary>
 public sealed class ShopkeeperAdminService(
-    ApplicationDbContext db,
-    UserManager<ApplicationUser> userManager,
+    IServiceScopeFactory scopeFactory,
     ICurrentUserService currentUser,
     ILogger<ShopkeeperAdminService> logger) : IShopkeeperAdminService
 {
@@ -37,6 +38,10 @@ public sealed class ShopkeeperAdminService(
     {
         if (await AdminAsync(adminId) is null)
             return new();
+
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
 
         var shops = await db.Shops
             .AsNoTracking()
@@ -84,6 +89,10 @@ public sealed class ShopkeeperAdminService(
         var distinctIds = shopIds.Where(id => id > 0).Distinct().ToList();
         if (distinctIds.Count == 0)
             return new(false, "One or more selected shop IDs are invalid.");
+
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
 
         var validShopIds = await db.Shops
             .AsNoTracking()
@@ -134,7 +143,6 @@ public sealed class ShopkeeperAdminService(
         catch (Exception ex) when (ex is DbUpdateException or DbException)
         {
             // Disposing the uncommitted transaction rolls it back.
-            db.ChangeTracker.Clear();
             logger.LogError(ex, "Admin {AdminId} failed to create a shopkeeper account.", admin.Id);
             return new(false, "Unable to create the shopkeeper account. Please try again.");
         }
@@ -155,6 +163,9 @@ public sealed class ShopkeeperAdminService(
         if (assignmentId <= 0)
             return new(false, "Invalid shop assignment.");
 
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+
         var existing = await db.ShopAssignments
             .FirstOrDefaultAsync(a => a.Id == assignmentId);
 
@@ -168,7 +179,6 @@ public sealed class ShopkeeperAdminService(
         }
         catch (Exception ex) when (ex is DbUpdateException or DbException)
         {
-            db.ChangeTracker.Clear();
             logger.LogError(ex, "Admin {AdminId} failed to remove assignment {AssignmentId}.", admin.Id, assignmentId);
             return new(false, "Unable to remove the shop assignment. Please try again.");
         }
