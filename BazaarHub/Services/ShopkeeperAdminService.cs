@@ -3,6 +3,7 @@ using BazaarHub.Models;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using System.ComponentModel.DataAnnotations;
+using System.Data.Common;
 
 namespace BazaarHub.Services;
 
@@ -130,10 +131,11 @@ public sealed class ShopkeeperAdminService(
             await db.SaveChangesAsync();
             await tx.CommitAsync();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is DbUpdateException or DbException)
         {
-            await tx.RollbackAsync();
-            logger.LogError(ex, "Failed to create shopkeeper account.");
+            // Disposing the uncommitted transaction rolls it back.
+            db.ChangeTracker.Clear();
+            logger.LogError(ex, "Admin {AdminId} failed to create a shopkeeper account.", admin.Id);
             return new(false, "Unable to create the shopkeeper account. Please try again.");
         }
 
@@ -164,10 +166,10 @@ public sealed class ShopkeeperAdminService(
             db.ShopAssignments.Remove(existing);
             await db.SaveChangesAsync();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is DbUpdateException or DbException)
         {
             db.ChangeTracker.Clear();
-            logger.LogError(ex, "Failed to remove a shopkeeper assignment.");
+            logger.LogError(ex, "Admin {AdminId} failed to remove assignment {AssignmentId}.", admin.Id, assignmentId);
             return new(false, "Unable to remove the shop assignment. Please try again.");
         }
 
@@ -178,11 +180,6 @@ public sealed class ShopkeeperAdminService(
         return new(true, "Shop assignment removed successfully.");
     }
 
-    private async Task<ApplicationUser?> AdminAsync(string userId)
-    {
-        var user = await currentUser.GetVerifiedAsync(userId);
-        return user is not null && await currentUser.IsInRoleAsync(user, AppRoles.Admin)
-            ? user
-            : null;
-    }
+    private Task<ApplicationUser?> AdminAsync(string userId) =>
+        currentUser.GetVerifiedInRoleAsync(userId, AppRoles.Admin);
 }

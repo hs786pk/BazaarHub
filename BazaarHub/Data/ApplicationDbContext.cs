@@ -6,9 +6,15 @@ namespace BazaarHub.Data
 {
     public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     {
-        public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options)
+        private readonly TimeProvider _time;
+
+        // TimeProvider is optional so the design-time factory can omit it.
+        public ApplicationDbContext(
+            DbContextOptions<ApplicationDbContext> options,
+            TimeProvider? time = null)
             : base(options)
         {
+            _time = time ?? TimeProvider.System;
         }
 
         public DbSet<Shop> Shops { get; set; }
@@ -41,7 +47,7 @@ namespace BazaarHub.Data
             foreach (var entry in ChangeTracker.Entries<Item>()
                          .Where(e => e.State == EntityState.Modified))
             {
-                entry.Entity.UpdatedAt = DateTime.UtcNow;
+                entry.Entity.UpdatedAt = _time.GetUtcNow().UtcDateTime;
             }
         }
 
@@ -185,7 +191,7 @@ namespace BazaarHub.Data
 
             builder.Entity<CustomerInterest>(e =>
             {
-                e.Property(i => i.Category).HasMaxLength(100);
+                e.Property(i => i.Category).HasMaxLength(ValidationLimits.CategoryMaxLength);
                 e.Property(i => i.UserId).HasMaxLength(450);
                 e.HasIndex(i => i.UserId);
                 e.HasIndex(i => i.ItemId);

@@ -111,11 +111,6 @@ public sealed class ShopService(
         return new(true, "Shop deleted.");
     }
 
-    private async Task<ApplicationUser?> AdminAsync(string userId)
-    {
-        var user = await currentUser.GetVerifiedAsync(userId);
-        return user is not null && await currentUser.IsInRoleAsync(user, AppRoles.Admin)
-            ? user
-            : null;
-    }
+    private Task<ApplicationUser?> AdminAsync(string userId) =>
+        currentUser.GetVerifiedInRoleAsync(userId, AppRoles.Admin);
 }
