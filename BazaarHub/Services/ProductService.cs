@@ -12,7 +12,8 @@ public interface IProductService
     /// <summary>Normalized categories already stored on any product. Admin item form only.</summary>
     Task<List<string>> GetCategorySuggestionsAsync(string adminId);
 
-    Task<List<Item>> GetMyProductsAsync(string userId);
+    /// <summary>One page of products in the signed-in shopkeeper's shops, newest first.</summary>
+    Task<CatalogPage> GetMyProductsAsync(string userId, int page, int pageSize);
     Task<List<Item>> GetShopProductsAsync(string adminId, int shopId);
     Task<Item?> GetForEditAsync(string userId, int itemId);
     Task<Result<Item>> CreateAsync(string userId, int shopId, ProductInput input);

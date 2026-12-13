@@ -10,6 +10,8 @@ namespace BazaarHub.Components.Pages
 {
     public partial class MyProducts
     {
+        private const int PageSize = 25;
+
         [Inject] private AuthenticationStateProvider AuthProvider { get; set; } = default!;
         [Inject] private IProductService Products { get; set; } = default!;
         [Inject] private ILogger<MyProducts> Logger { get; set; } = default!;
@@ -20,6 +22,10 @@ namespace BazaarHub.Components.Pages
         private bool busy;
         private int? pendingDeleteId;
         private List<Item> products = new();
+        private int page = 1;
+        private int totalItems;
+
+        private int TotalPages => Math.Max(1, (int)Math.Ceiling(totalItems / (double)PageSize));
 
         protected override async Task OnInitializedAsync()
         {
@@ -31,7 +37,34 @@ namespace BazaarHub.Components.Pages
         private async Task Reload()
         {
             if (string.IsNullOrEmpty(userId)) return;
-            products = await Products.GetMyProductsAsync(userId);
+            var result = await Products.GetMyProductsAsync(userId, page, PageSize);
+            products = result.Items;
+            totalItems = result.Total;
+            page = result.Page;
+        }
+
+        private async Task GoToPage(int target)
+        {
+            if (busy || target < 1 || target > TotalPages) return;
+
+            busy = true;
+            try
+            {
+                page = target;
+                pendingDeleteId = null;
+                message = null;
+                await Reload();
+            }
+            catch (Exception ex) when (ex is DbUpdateException or DbException)
+            {
+                Logger.LogError(ex, "Failed to load products page {Page} for user {UserId}.", target, userId);
+                message = "Could not load that page. Please try again.";
+                messageIsError = true;
+            }
+            finally
+            {
+                busy = false;
+            }
         }
 
         private Task Submit(int id) => Run(() => Products.SubmitForApprovalAsync(userId, id));

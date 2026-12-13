@@ -114,26 +114,37 @@ public sealed partial class ProductService
         return query;
     }
 
-    public async Task<List<Item>> GetMyProductsAsync(string userId)
+    public async Task<CatalogPage> GetMyProductsAsync(string userId, int page, int pageSize)
     {
         var user = await _currentUser.GetVerifiedInRoleAsync(userId, AppRoles.Shopkeeper);
         if (user is null)
-            return new();
+            return new(new(), 0, 1);
 
         var shopIds = await _shopAccess.GetAssignedShopIdsAsync(user.Id);
         if (shopIds.Count == 0)
-            return new();
+            return new(new(), 0, 1);
 
         await using var db = await _dbFactory.CreateDbContextAsync();
 
-        return await db.Items
+        var query = db.Items
             .AsNoTracking()
-            .Where(i => shopIds.Contains(i.ShopId))
+            .Where(i => shopIds.Contains(i.ShopId));
+        var total = await query.CountAsync();
+
+        pageSize = Math.Clamp(pageSize, 1, MaxCatalogPageSize);
+        var lastPage = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
+        page = Math.Clamp(page, 1, lastPage);
+
+        var items = await query
             .Include(i => i.Shop)
             .Include(i => i.Images.Where(p => p.IsPrimary))
             .OrderByDescending(i => i.UpdatedAt)
-            .Take(ValidationLimits.MaxMyProducts)
+            .ThenByDescending(i => i.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
             .ToListAsync();
+
+        return new(items, total, page);
     }
 
     // Administrator view of one shop's catalogue (all statuses).

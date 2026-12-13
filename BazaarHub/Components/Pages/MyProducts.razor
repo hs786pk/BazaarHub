@@ -1,4 +1,4 @@
-﻿@page "/shopkeeper/products"
+@page "/shopkeeper/products"
 @attribute [Authorize(Roles = AppRoles.Shopkeeper)]
 @rendermode InteractiveServer
 
@@ -101,4 +101,13 @@ else
             }
         </tbody>
     </table>
+
+    @if (TotalPages > 1)
+    {
+        <nav aria-label="Product pages" style="display:flex; align-items:center; gap:0.75rem;">
+            <button class="btn btn-sm btn-secondary" disabled="@(busy || page <= 1)" @onclick="() => GoToPage(page - 1)">Previous</button>
+            <span class="meta">Page @(page) of @TotalPages</span>
+            <button class="btn btn-sm btn-secondary" disabled="@(busy || page >= TotalPages)" @onclick="() => GoToPage(page + 1)">Next</button>
+        </nav>
+    }
 }
