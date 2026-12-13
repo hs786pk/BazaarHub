@@ -1,0 +1,176 @@
+using BazaarHub.Data;
+using BazaarHub.Models;
+using Microsoft.EntityFrameworkCore;
+
+namespace BazaarHub.Services;
+
+// Read side: storefront, shop, editor and approval lists.
+public sealed partial class ProductService
+{
+    private const int MaxCatalogPageSize = 60;
+
+    // ---- Queries ---------------------------------------------------------
+    // Customer storefront: approved, active products only. Filtering and paging
+    // run in the database, so only one page of rows is ever loaded.
+    public async Task<CatalogPage> GetCatalogPageAsync(
+        string userId, string? search, string? category, int page, int pageSize)
+    {
+        if (!await CanBrowseCatalogAsync(userId))
+            return new(new(), 0, 1);
+
+        var query = CatalogQuery(search, category);
+        var total = await query.CountAsync();
+
+        pageSize = Math.Clamp(pageSize, 1, MaxCatalogPageSize);
+        var lastPage = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
+        page = Math.Clamp(page, 1, lastPage);
+
+        var items = await query
+            .Include(i => i.Images.Where(p => p.IsPrimary))
+            .Include(i => i.Variants.Where(v => v.IsActive))
+            .Include(i => i.Attributes)
+            .AsSplitQuery()
+            .OrderBy(i => i.Name)
+            .ThenBy(i => i.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync();
+
+        return new(items, total, page);
+    }
+
+    public async Task<List<string>> GetCatalogCategoriesAsync(string userId)
+    {
+        if (!await CanBrowseCatalogAsync(userId))
+            return new();
+
+        var raw = await _db.Items
+            .AsNoTracking()
+            .Where(i => i.Status == ProductStatus.Active)
+            .Select(i => i.Category)
+            .Distinct()
+            .ToListAsync();
+
+        return raw
+            .Select(CategoryRules.OrDefault)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(c => c)
+            .ToList();
+    }
+
+    public async Task<List<string>> GetCategorySuggestionsAsync(string adminId)
+    {
+        if (await AdminAsync(adminId) is null)
+            return new();
+
+        var raw = await _db.Items
+            .AsNoTracking()
+            .Where(i => i.Category != null && i.Category != "")
+            .Select(i => i.Category!)
+            .Distinct()
+            .ToListAsync();
+
+        return raw
+            .Select(c => CategoryRules.Normalize(c))
+            .Where(c => c is not null)
+            .Select(c => c!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(c => c)
+            .ToList();
+    }
+
+    private async Task<bool> CanBrowseCatalogAsync(string userId)
+    {
+        return await _currentUser.GetVerifiedInRoleAsync(userId, AppRoles.Customer, AppRoles.Admin) is not null;
+    }
+
+    private IQueryable<Item> CatalogQuery(string? search, string? category)
+    {
+        var query = _db.Items
+            .AsNoTracking()
+            .Where(i => i.Status == ProductStatus.Active);
+
+        var term = search?.Trim();
+        if (!string.IsNullOrEmpty(term))
+        {
+            if (term.Length > ValidationLimits.ItemNameMaxLength)
+                term = term[..ValidationLimits.ItemNameMaxLength];
+
+            query = query.Where(i => i.Name.Contains(term));
+        }
+
+        var cat = CategoryRules.Normalize(category);
+        if (cat == CategoryRules.Default)
+            query = query.Where(i => i.Category == null || i.Category == "" || i.Category == cat);
+        else if (cat is not null)
+            query = query.Where(i => i.Category == cat);
+
+        return query;
+    }
+
+    public async Task<List<Item>> GetMyProductsAsync(string userId)
+    {
+        var user = await _currentUser.GetVerifiedInRoleAsync(userId, AppRoles.Shopkeeper);
+        if (user is null)
+            return new();
+
+        var shopIds = await _shopAccess.GetAssignedShopIdsAsync(user.Id);
+        if (shopIds.Count == 0)
+            return new();
+
+        return await _db.Items
+            .AsNoTracking()
+            .Where(i => shopIds.Contains(i.ShopId))
+            .Include(i => i.Shop)
+            .Include(i => i.Images.Where(p => p.IsPrimary))
+            .OrderByDescending(i => i.UpdatedAt)
+            .Take(ValidationLimits.MaxMyProducts)
+            .ToListAsync();
+    }
+
+    // Administrator view of one shop's catalogue (all statuses).
+    public async Task<List<Item>> GetShopProductsAsync(string adminId, int shopId)
+    {
+        if (shopId <= 0 || await AdminAsync(adminId) is null)
+            return new();
+
+        return await _db.Items
+            .AsNoTracking()
+            .Where(i => i.ShopId == shopId)
+            .OrderBy(i => i.Name)
+            .Take(ValidationLimits.MaxShopProducts)
+            .ToListAsync();
+    }
+
+    public async Task<Item?> GetForEditAsync(string userId, int itemId)
+    {
+        var user = await _currentUser.GetVerifiedAsync(userId);
+        if (user is null)
+            return null;
+
+        // Untracked copy: edits in the UI never leak into this DbContext.
+        var item = await _db.Items
+            .AsNoTracking()
+            .Include(i => i.Attributes)
+            .Include(i => i.Variants)
+            .Include(i => i.Images)
+            .FirstOrDefaultAsync(i => i.Id == itemId);
+
+        return item is not null && await CanManageAsync(user, item.ShopId) ? item : null;
+    }
+
+    public async Task<List<Item>> GetPendingApprovalAsync(string adminId)
+    {
+        if (await AdminAsync(adminId) is null)
+            return new();
+
+        return await _db.Items
+            .AsNoTracking()
+            .Where(i => i.Status == ProductStatus.PendingApproval)
+            .Include(i => i.Shop)
+            .Include(i => i.Images.Where(p => p.IsPrimary))
+            .OrderBy(i => i.UpdatedAt)
+            .Take(ValidationLimits.MaxPendingApprovals)
+            .ToListAsync();
+    }
+}
