@@ -7,8 +7,6 @@ namespace BazaarHub.Services;
 // Read side: storefront, shop, editor and approval lists.
 public sealed partial class ProductService
 {
-    private const int MaxCatalogPageSize = 60;
-
     // ---- Queries ---------------------------------------------------------
     // Customer storefront: approved, active products only. Filtering and paging
     // run in the database, so only one page of rows is ever loaded.
@@ -22,7 +20,7 @@ public sealed partial class ProductService
         var query = CatalogQuery(db, search, category);
         var total = await query.CountAsync(ct);
 
-        pageSize = Math.Clamp(pageSize, 1, MaxCatalogPageSize);
+        pageSize = Math.Clamp(pageSize, 1, ValidationLimits.MaxPageSize);
         var lastPage = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
         page = Math.Clamp(page, 1, lastPage);
 
@@ -132,7 +130,7 @@ public sealed partial class ProductService
             .Where(i => shopIds.Contains(i.ShopId));
         var total = await query.CountAsync(ct);
 
-        pageSize = Math.Clamp(pageSize, 1, MaxCatalogPageSize);
+        pageSize = Math.Clamp(pageSize, 1, ValidationLimits.MaxPageSize);
         var lastPage = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
         page = Math.Clamp(page, 1, lastPage);
 
@@ -172,7 +170,7 @@ public sealed partial class ProductService
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
-        // Untracked copy: edits in the UI never are ever saved.
+        // Untracked copy: edits in the UI are never saved by accident.
         var item = await db.Items
             .AsNoTracking()
             .Include(i => i.Attributes)
@@ -196,7 +194,7 @@ public sealed partial class ProductService
             .Where(i => i.Status == ProductStatus.PendingApproval);
         var total = await query.CountAsync(ct);
 
-        pageSize = Math.Clamp(pageSize, 1, MaxCatalogPageSize);
+        pageSize = Math.Clamp(pageSize, 1, ValidationLimits.MaxPageSize);
         var lastPage = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
         page = Math.Clamp(page, 1, lastPage);
 

@@ -38,8 +38,6 @@ public sealed class SaleService(
     TimeProvider time,
     ILogger<SaleService> logger) : ISaleService
 {
-    private const int MaxPageSize = 100;
-
     public async Task<Result<Sale>> RecordAsync(
         int shopId, int itemId, int? variantId, int quantity, CancellationToken ct = default)
     {
@@ -63,10 +61,7 @@ public sealed class SaleService(
         if (user is null)
             return new();
 
-        // GetMyShopsAsync
         var shopIds = await shopAccess.GetAssignedShopIdsAsync(user.Id, ct);
-
-
         if (shopIds.Count == 0)
             return new();
 
@@ -82,7 +77,6 @@ public sealed class SaleService(
     public async Task<List<Item>> GetShopItemsAsync(int shopId, CancellationToken ct = default)
     {
         var user = await GetShopkeeperAsync();
-        // GetShopItemsAsync
         if (user is null || !await shopAccess.IsShopkeeperAssignedAsync(user.Id, shopId, ct))
             return new();
 
@@ -99,10 +93,8 @@ public sealed class SaleService(
         int shopId, int itemId, CancellationToken ct = default)
     {
         var user = await GetShopkeeperAsync();
-        // GetActiveVariantsAsync
         if (user is null || !await shopAccess.IsShopkeeperAssignedAsync(user.Id, shopId, ct))
             return new();
-
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
 
@@ -131,7 +123,7 @@ public sealed class SaleService(
             var itemsSold = await query.SumAsync(s => (long)s.QuantitySold, ct);
             var revenue = await query.SumAsync(s => s.TotalPrice, ct);
 
-            pageSize = Math.Clamp(pageSize, 1, MaxPageSize);
+            pageSize = Math.Clamp(pageSize, 1, ValidationLimits.MaxPageSize);
             var lastPage = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
             page = Math.Clamp(page, 1, lastPage);
 
@@ -160,7 +152,6 @@ public sealed class SaleService(
         if (user is null)
             return new(false, "You are not authorized to make sales.");
 
-        // RecordCoreAsync
         if (shopId <= 0 || !await shopAccess.IsShopkeeperAssignedAsync(user.Id, shopId, ct))
             return new(false, "You are not assigned to the selected shop.");
 

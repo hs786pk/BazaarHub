@@ -79,7 +79,9 @@ internal sealed class SmtpEmailSender(
 
             await client.SendMailAsync(message);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        // SmtpException covers server, network and timeout failures (including rejected recipients).
+        // FormatException is an invalid address; InvalidOperationException a bad client state.
+        catch (Exception ex) when (ex is SmtpException or FormatException or InvalidOperationException or IOException)
         {
             logger.LogError(ex,
                 "Failed to send email '{Subject}' for user {UserId}.",

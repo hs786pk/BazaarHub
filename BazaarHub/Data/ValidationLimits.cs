@@ -24,13 +24,13 @@ public static class ValidationLimits
 
     // Upper bounds on list queries, so growing history never pulls unbounded result sets.
     public const int MaxOrdersPerList = 200;
-    public const int MaxSalesHistory = 500;
     public const int MaxRecommendationHistory = 200;
     public const int MaxRecommendationCandidates = 500;
     public const int MaxRecommendationsPerRequest = 50;
-    public const int MaxMyProducts = 500;
     public const int MaxShopProducts = 1000;
-    public const int MaxPendingApprovals = 200;
+
+    // Largest page any paged list will return, whatever the caller asks for.
+    public const int MaxPageSize = 100;
 
     public const int MinPasswordLength = 12;
     public const int MaxEmailLength = 256;
