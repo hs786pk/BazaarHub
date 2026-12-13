@@ -39,7 +39,7 @@ public sealed partial class ProductService : IProductService
     private const int MaxAttributes = 50;
     private const int MaxVariants = 100;
 
-    private readonly ApplicationDbContext _db;
+    private readonly IDbContextFactory<ApplicationDbContext> _dbFactory;
     private readonly ICurrentUserService _currentUser;
     private readonly IShopAccessService _shopAccess;
     private readonly IProductImageService _images;
@@ -47,14 +47,14 @@ public sealed partial class ProductService : IProductService
     private readonly ILogger<ProductService> _logger;
 
     public ProductService(
-        ApplicationDbContext db,
+        IDbContextFactory<ApplicationDbContext> dbFactory,
         ICurrentUserService currentUser,
         IShopAccessService shopAccess,
         IProductImageService images,
         TimeProvider time,
         ILogger<ProductService> logger)
     {
-        _db = db;
+        _dbFactory = dbFactory;
         _currentUser = currentUser;
         _shopAccess = shopAccess;
         _images = images;
@@ -70,8 +70,10 @@ public sealed partial class ProductService : IProductService
         if (user is null)
             return Fail("You must be signed in.");
 
+        await using var db = await _dbFactory.CreateDbContextAsync();
+
         if (shopId <= 0 ||
-            !await _db.Shops.AnyAsync(s => s.Id == shopId) ||
+            !await db.Shops.AnyAsync(s => s.Id == shopId) ||
             !await CanManageAsync(user, shopId))
         {
             _logger.LogWarning("Product create denied for user {UserId} in shop {ShopId}.", user.Id, shopId);
@@ -81,21 +83,22 @@ public sealed partial class ProductService : IProductService
         Normalize(input);
         if (Validate(input) is { } error)
             return Fail(error);
-        if (await DuplicateAsync(shopId, 0, input) is { } duplicate)
+        if (await DuplicateAsync(db, shopId, 0, input) is { } duplicate)
             return Fail(duplicate);
 
         // Every product, including admin-created ones, starts as a draft and goes
         // through the same submission checks (description and image).
         var item = new Item { ShopId = shopId, Status = ProductStatus.Draft };
         Apply(item, input);
-        _db.Items.Add(item);
+        db.Items.Add(item);
 
-        return await TrySaveAsync(item, "Product created as a draft.", "create the product");
+        return await TrySaveAsync(db, item, "Product created as a draft.", "create the product");
     }
 
     public async Task<Result<Item>> UpdateAsync(string userId, int itemId, ProductInput input)
     {
-        var (item, denied) = await LoadAsync(userId, itemId, includeChildren: true);
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        var (item, denied) = await LoadAsync(db, userId, itemId, includeChildren: true);
         if (item is null)
             return denied!;
 
@@ -105,11 +108,11 @@ public sealed partial class ProductService : IProductService
         Normalize(input);
         if (Validate(input) is { } error)
             return Fail(error);
-        if (await DuplicateAsync(item.ShopId, item.Id, input) is { } duplicate)
+        if (await DuplicateAsync(db, item.ShopId, item.Id, input) is { } duplicate)
             return Fail(duplicate);
 
         // Variants dropped from the form but with order/sales history are kept inactive.
-        await PreserveVariantsWithHistoryAsync(item, input);
+        await PreserveVariantsWithHistoryAsync(db, item, input);
 
         // Decided before Apply() so the comparison sees the old values.
         var review = await AdminAsync(userId) is null && NeedsReview(item, input);
@@ -126,7 +129,7 @@ public sealed partial class ProductService : IProductService
         if (review)
             item.Status = ProductStatus.PendingApproval;
 
-        return await TrySaveAsync(item,
+        return await TrySaveAsync(db, item,
             review ? "Product saved and sent for re-approval." : "Product saved.",
             "save the product");
     }
@@ -156,7 +159,7 @@ public sealed partial class ProductService : IProductService
     // Re-adds (as inactive) any existing variant that the input no longer
     // lists, when that variant has order or sales history, so Apply() keeps
     // it instead of deleting it.
-    private async Task PreserveVariantsWithHistoryAsync(Item item, ProductInput input)
+    private async Task PreserveVariantsWithHistoryAsync(ApplicationDbContext db, Item item, ProductInput input)
     {
         var removed = item.Variants
             .Where(v => !input.Variants.Any(x => x.SKU.Equals(v.SKU, StringComparison.OrdinalIgnoreCase)))
@@ -167,10 +170,10 @@ public sealed partial class ProductService : IProductService
 
         var removedIds = removed.Select(v => v.Id).ToList();
 
-        var idsWithHistory = await _db.Orders
+        var idsWithHistory = await db.Orders
             .Where(o => o.VariantId != null && removedIds.Contains(o.VariantId!.Value))
             .Select(o => o.VariantId!.Value)
-            .Union(_db.Sales
+            .Union(db.Sales
                 .Where(s => s.VariantId != null && removedIds.Contains(s.VariantId!.Value))
                 .Select(s => s.VariantId!.Value))
             .ToListAsync();
@@ -198,32 +201,33 @@ public sealed partial class ProductService : IProductService
 
     public async Task<Result<Item>> DeleteAsync(string userId, int itemId)
     {
-        var (item, denied) = await LoadAsync(userId, itemId);
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        var (item, denied) = await LoadAsync(db, userId, itemId);
         if (item is null)
             return denied!;
 
         // Orders and sales keep pointing at the product, so history is never lost.
-        if (await _db.Orders.AnyAsync(o => o.ItemId == item.Id) ||
-            await _db.Sales.AnyAsync(s => s.ItemId == item.Id))
+        if (await db.Orders.AnyAsync(o => o.ItemId == item.Id) ||
+            await db.Sales.AnyAsync(s => s.ItemId == item.Id))
         {
             if (item.Status == ProductStatus.Archived)
                 return new(true, "This product has order or sales history, so it stays archived.");
 
             item.Status = ProductStatus.Archived;
-            return await TrySaveAsync(item,
+            return await TrySaveAsync(db, item,
                 "This product has order or sales history, so it was archived instead of deleted.",
                 "archive the product");
         }
 
-        var paths = await _db.ProductImages
+        var paths = await db.ProductImages
             .Where(i => i.ItemId == item.Id)
             .Select(i => new { i.FilePath, i.ThumbnailPath })
             .ToListAsync();
 
         // One SaveChanges is one transaction: the product, its variants, attributes
         // and image rows go together (cascade), or not at all.
-        _db.Items.Remove(item);
-        var result = await TrySaveAsync(item, "Product deleted.", "delete the product");
+        db.Items.Remove(item);
+        var result = await TrySaveAsync(db, item, "Product deleted.", "delete the product");
 
         // Files are removed only after the database change is committed.
         if (result.Ok)
@@ -246,13 +250,13 @@ public sealed partial class ProductService : IProductService
 
     // Missing and foreign products give the same answer so IDs cannot be probed.
     private async Task<(Item? Item, Result<Item>? Denied)> LoadAsync(
-        string userId, int itemId, bool includeChildren = false)
+        ApplicationDbContext db, string userId, int itemId, bool includeChildren = false)
     {
         var user = await _currentUser.GetVerifiedAsync(userId);
         if (user is null)
             return (null, Fail("You must be signed in."));
 
-        IQueryable<Item> query = _db.Items;
+        IQueryable<Item> query = db.Items;
         if (includeChildren)
             query = query.Include(i => i.Attributes).Include(i => i.Variants);
 
@@ -269,27 +273,28 @@ public sealed partial class ProductService : IProductService
         return (item, null);
     }
 
-    private async Task<Result<Item>> TrySaveAsync(Item item, string ok, string action)
+    private async Task<Result<Item>> TrySaveAsync(
+        ApplicationDbContext db, Item item, string ok, string action)
     {
         try
         {
-            await _db.SaveChangesAsync();
+            await db.SaveChangesAsync();
             _logger.LogInformation("Product {ItemId}: {Action} succeeded.", item.Id, action);
             return new(true, ok, item);
         }
         catch (DbUpdateException ex)
         {
-            _db.ChangeTracker.Clear();
             _logger.LogError(ex, "Failed to {Action} for product {ItemId}.", action, item.Id);
             return Fail($"Unable to {action}. Check that the title and SKUs are unique, then try again.");
         }
     }
 
-    private async Task<string?> DuplicateAsync(int shopId, int exceptId, ProductInput p)
+    private async Task<string?> DuplicateAsync(
+        ApplicationDbContext db, int shopId, int exceptId, ProductInput p)
     {
-        if (await _db.Items.AnyAsync(i => i.ShopId == shopId && i.Id != exceptId && i.Name == p.Name))
+        if (await db.Items.AnyAsync(i => i.ShopId == shopId && i.Id != exceptId && i.Name == p.Name))
             return "A product with this title already exists in the shop.";
-        if (await _db.Items.AnyAsync(i => i.ShopId == shopId && i.Id != exceptId && i.SKU == p.SKU))
+        if (await db.Items.AnyAsync(i => i.ShopId == shopId && i.Id != exceptId && i.SKU == p.SKU))
             return "This SKU is already used by another product in the shop.";
         return null;
     }

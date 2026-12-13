@@ -39,17 +39,17 @@ public sealed class ProductImageService : IProductImageService
 
     private static readonly Dictionary<int, LockEntry> ItemLocks = new();
 
-    private readonly ApplicationDbContext _db;
+    private readonly IDbContextFactory<ApplicationDbContext> _dbFactory;
     private readonly ILogger<ProductImageService> _logger;
     private readonly string _root;
 
     public ProductImageService(
-        ApplicationDbContext db,
+        IDbContextFactory<ApplicationDbContext> dbFactory,
         IConfiguration config,
         IWebHostEnvironment env,
         ILogger<ProductImageService> logger)
     {
-        _db = db;
+        _dbFactory = dbFactory;
         _logger = logger;
         _root = ResolveRoot(config, env);
     }
@@ -99,7 +99,9 @@ public sealed class ProductImageService : IProductImageService
 
     public async Task<bool> DeleteAsync(int imageId)
     {
-        var itemId = await _db.ProductImages
+        await using var db = await _dbFactory.CreateDbContextAsync();
+
+        var itemId = await db.ProductImages
             .AsNoTracking()
             .Where(i => i.Id == imageId)
             .Select(i => (int?)i.ItemId)
@@ -114,10 +116,12 @@ public sealed class ProductImageService : IProductImageService
 
     private async Task<Result<ProductImage>> SaveCoreAsync(int itemId, Stream content, CancellationToken ct)
     {
-        if (!await _db.Items.AnyAsync(i => i.Id == itemId, ct))
+        await using var db = await _dbFactory.CreateDbContextAsync();
+
+        if (!await db.Items.AnyAsync(i => i.Id == itemId, ct))
             return new(false, "Product not found.");
 
-        var taken = await _db.ProductImages
+        var taken = await db.ProductImages
             .AsNoTracking()
             .Where(i => i.ItemId == itemId)
             .Select(i => new { i.SortOrder, i.IsPrimary })
@@ -229,15 +233,14 @@ public sealed class ProductImageService : IProductImageService
             SortOrder = slot
         };
 
-        _db.ProductImages.Add(entity);
+        db.ProductImages.Add(entity);
         try
         {
-            await _db.SaveChangesAsync(ct);
+            await db.SaveChangesAsync(ct);
         }
         catch (DbUpdateException ex)
         {
             // Includes losing a race on another server (unique slot / primary index).
-            _db.ChangeTracker.Clear();
             DeleteFiles(new[] { relMain, relThumb });
             _logger.LogError(ex, "Failed to save image metadata for item {ItemId}.", itemId);
             return new(false, "Unable to save the image. Please try again.");
@@ -248,27 +251,29 @@ public sealed class ProductImageService : IProductImageService
 
     private async Task<bool> DeleteCoreAsync(int imageId)
     {
-        var image = await _db.ProductImages.AsNoTracking().FirstOrDefaultAsync(i => i.Id == imageId);
+        await using var db = await _dbFactory.CreateDbContextAsync();
+
+        var image = await db.ProductImages.AsNoTracking().FirstOrDefaultAsync(i => i.Id == imageId);
         if (image is null)
             return false;
 
         try
         {
-            await using var tx = await _db.Database.BeginTransactionAsync();
+            await using var tx = await db.Database.BeginTransactionAsync();
 
-            await _db.ProductImages.Where(i => i.Id == imageId).ExecuteDeleteAsync();
+            await db.ProductImages.Where(i => i.Id == imageId).ExecuteDeleteAsync();
 
             // Promote after the delete so two primaries never exist at once.
             if (image.IsPrimary)
             {
-                var nextId = await _db.ProductImages
+                var nextId = await db.ProductImages
                     .Where(i => i.ItemId == image.ItemId)
                     .OrderBy(i => i.SortOrder)
                     .Select(i => (int?)i.Id)
                     .FirstOrDefaultAsync();
 
                 if (nextId is not null)
-                    await _db.ProductImages.Where(i => i.Id == nextId)
+                    await db.ProductImages.Where(i => i.Id == nextId)
                         .ExecuteUpdateAsync(s => s.SetProperty(i => i.IsPrimary, true));
             }
 
@@ -276,7 +281,6 @@ public sealed class ProductImageService : IProductImageService
         }
         catch (Exception ex) when (ex is DbUpdateException or System.Data.Common.DbException)
         {
-            _db.ChangeTracker.Clear();
             _logger.LogError(ex, "Failed to delete image {ImageId}.", imageId);
             return false;
         }
@@ -288,18 +292,20 @@ public sealed class ProductImageService : IProductImageService
 
     private async Task<bool> SetPrimaryCoreAsync(int itemId, int imageId)
     {
-        if (!await _db.ProductImages.AnyAsync(i => i.Id == imageId && i.ItemId == itemId))
+        await using var db = await _dbFactory.CreateDbContextAsync();
+
+        if (!await db.ProductImages.AnyAsync(i => i.Id == imageId && i.ItemId == itemId))
             return false;
 
         try
         {
-            await using var tx = await _db.Database.BeginTransactionAsync();
+            await using var tx = await db.Database.BeginTransactionAsync();
 
             // Clear first, then set, so the one-primary index is never violated.
-            await _db.ProductImages
+            await db.ProductImages
                 .Where(i => i.ItemId == itemId && i.IsPrimary && i.Id != imageId)
                 .ExecuteUpdateAsync(s => s.SetProperty(i => i.IsPrimary, false));
-            await _db.ProductImages
+            await db.ProductImages
                 .Where(i => i.Id == imageId)
                 .ExecuteUpdateAsync(s => s.SetProperty(i => i.IsPrimary, true));
 
@@ -308,7 +314,6 @@ public sealed class ProductImageService : IProductImageService
         }
         catch (Exception ex) when (ex is DbUpdateException or System.Data.Common.DbException)
         {
-            _db.ChangeTracker.Clear();
             _logger.LogError(ex, "Failed to set primary image {ImageId}.", imageId);
             return false;
         }

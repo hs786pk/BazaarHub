@@ -18,7 +18,8 @@ public sealed partial class ProductService
         if (!await CanBrowseCatalogAsync(userId))
             return new(new(), 0, 1);
 
-        var query = CatalogQuery(search, category);
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        var query = CatalogQuery(db, search, category);
         var total = await query.CountAsync();
 
         pageSize = Math.Clamp(pageSize, 1, MaxCatalogPageSize);
@@ -44,7 +45,9 @@ public sealed partial class ProductService
         if (!await CanBrowseCatalogAsync(userId))
             return new();
 
-        var raw = await _db.Items
+        await using var db = await _dbFactory.CreateDbContextAsync();
+
+        var raw = await db.Items
             .AsNoTracking()
             .Where(i => i.Status == ProductStatus.Active)
             .Select(i => i.Category)
@@ -63,7 +66,9 @@ public sealed partial class ProductService
         if (await AdminAsync(adminId) is null)
             return new();
 
-        var raw = await _db.Items
+        await using var db = await _dbFactory.CreateDbContextAsync();
+
+        var raw = await db.Items
             .AsNoTracking()
             .Where(i => i.Category != null && i.Category != "")
             .Select(i => i.Category!)
@@ -84,9 +89,10 @@ public sealed partial class ProductService
         return await _currentUser.GetVerifiedInRoleAsync(userId, AppRoles.Customer, AppRoles.Admin) is not null;
     }
 
-    private IQueryable<Item> CatalogQuery(string? search, string? category)
+    private IQueryable<Item> CatalogQuery(
+        ApplicationDbContext db, string? search, string? category)
     {
-        var query = _db.Items
+        var query = db.Items
             .AsNoTracking()
             .Where(i => i.Status == ProductStatus.Active);
 
@@ -118,7 +124,9 @@ public sealed partial class ProductService
         if (shopIds.Count == 0)
             return new();
 
-        return await _db.Items
+        await using var db = await _dbFactory.CreateDbContextAsync();
+
+        return await db.Items
             .AsNoTracking()
             .Where(i => shopIds.Contains(i.ShopId))
             .Include(i => i.Shop)
@@ -134,7 +142,9 @@ public sealed partial class ProductService
         if (shopId <= 0 || await AdminAsync(adminId) is null)
             return new();
 
-        return await _db.Items
+        await using var db = await _dbFactory.CreateDbContextAsync();
+
+        return await db.Items
             .AsNoTracking()
             .Where(i => i.ShopId == shopId)
             .OrderBy(i => i.Name)
@@ -148,8 +158,10 @@ public sealed partial class ProductService
         if (user is null)
             return null;
 
-        // Untracked copy: edits in the UI never leak into this DbContext.
-        var item = await _db.Items
+        await using var db = await _dbFactory.CreateDbContextAsync();
+
+        // Untracked copy: edits in the UI never are ever saved.
+        var item = await db.Items
             .AsNoTracking()
             .Include(i => i.Attributes)
             .Include(i => i.Variants)
@@ -164,7 +176,9 @@ public sealed partial class ProductService
         if (await AdminAsync(adminId) is null)
             return new();
 
-        return await _db.Items
+        await using var db = await _dbFactory.CreateDbContextAsync();
+
+        return await db.Items
             .AsNoTracking()
             .Where(i => i.Status == ProductStatus.PendingApproval)
             .Include(i => i.Shop)

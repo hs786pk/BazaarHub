@@ -14,11 +14,11 @@ public sealed partial class ProductService
             new[] { ProductStatus.Draft, ProductStatus.Rejected },
             ProductStatus.PendingApproval,
             "Submitted for approval.",
-            async item =>
+            async (db, item) =>
             {
                 if (string.IsNullOrWhiteSpace(item.ShortDescription))
                     return "Add a short description before submitting.";
-                if (!await _db.ProductImages.AnyAsync(i => i.ItemId == item.Id))
+                if (!await db.ProductImages.AnyAsync(i => i.ItemId == item.Id))
                     return "Add at least one image before submitting.";
                 return null;
             });
@@ -38,13 +38,14 @@ public sealed partial class ProductService
 
     public async Task<Result<Item>> AddImageAsync(string userId, int itemId, Stream content)
     {
-        var (item, denied) = await LoadAsync(userId, itemId);
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        var (item, denied) = await LoadAsync(db, userId, itemId);
         if (item is null)
             return denied!;
         if (item.Status == ProductStatus.Archived)
             return Fail("Reactivate the product before changing its images.");
 
-        return await ChangeImagesAsync(userId, item, async () =>
+        return await ChangeImagesAsync(db, userId, item, async () =>
         {
             var result = await _images.SaveAsync(item.Id, content);
             return new Result<Item>(result.Ok, result.Message);
@@ -53,7 +54,9 @@ public sealed partial class ProductService
 
     public async Task<Result<Item>> DeleteImageAsync(string userId, int imageId)
     {
-        var itemId = await _db.ProductImages
+        await using var db = await _dbFactory.CreateDbContextAsync();
+
+        var itemId = await db.ProductImages
             .Where(i => i.Id == imageId)
             .Select(i => (int?)i.ItemId)
             .FirstOrDefaultAsync();
@@ -61,13 +64,13 @@ public sealed partial class ProductService
         if (itemId is null)
             return Fail("Image not found.");
 
-        var (item, denied) = await LoadAsync(userId, itemId.Value);
+        var (item, denied) = await LoadAsync(db, userId, itemId.Value);
         if (item is null)
             return denied!;
         if (item.Status == ProductStatus.Archived)
             return Fail("Reactivate the product before changing its images.");
 
-        return await ChangeImagesAsync(userId, item, async () =>
+        return await ChangeImagesAsync(db, userId, item, async () =>
             await _images.DeleteAsync(imageId)
                 ? new Result<Item>(true, "Image removed.")
                 : Fail("Unable to remove the image."));
@@ -75,13 +78,14 @@ public sealed partial class ProductService
 
     public async Task<Result<Item>> SetPrimaryImageAsync(string userId, int itemId, int imageId)
     {
-        var (item, denied) = await LoadAsync(userId, itemId);
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        var (item, denied) = await LoadAsync(db, userId, itemId);
         if (item is null)
             return denied!;
         if (item.Status == ProductStatus.Archived)
             return Fail("Reactivate the product before changing its images.");
 
-        return await ChangeImagesAsync(userId, item, async () =>
+        return await ChangeImagesAsync(db, userId, item, async () =>
             await _images.SetPrimaryAsync(item.Id, imageId)
                 ? new Result<Item>(true, "Primary image updated.")
                 : Fail("Unable to set the primary image."));
@@ -90,7 +94,7 @@ public sealed partial class ProductService
     // The status is saved BEFORE the image changes, so a failed save stops the
     // change instead of leaving an Active product with unreviewed images.
     private async Task<Result<Item>> ChangeImagesAsync(
-        string userId, Item item, Func<Task<Result<Item>>> change)
+        ApplicationDbContext db, string userId, Item item, Func<Task<Result<Item>>> change)
     {
         var review = item.Status == ProductStatus.Active && await AdminAsync(userId) is null;
 
@@ -98,7 +102,7 @@ public sealed partial class ProductService
         {
             item.Status = ProductStatus.PendingApproval;
             item.RejectionReason = null;
-            if (!(await TrySaveAsync(item, "", "send the product for re-approval")).Ok)
+            if (!(await TrySaveAsync(db, item, "", "send the product for re-approval")).Ok)
                 return Fail("The product could not be sent for re-approval, so the image was not changed. Please try again.");
         }
 
@@ -106,7 +110,7 @@ public sealed partial class ProductService
 
         // Nothing changed, so give the product its live status back.
         if (!result.Ok && review)
-            await _db.Items
+            await db.Items
                 .Where(i => i.Id == item.Id && i.Status == ProductStatus.PendingApproval)
                 .ExecuteUpdateAsync(s => s.SetProperty(i => i.Status, ProductStatus.Active));
 
@@ -137,7 +141,8 @@ public sealed partial class ProductService
         if (await AdminAsync(adminId) is null)
             return Fail("Only administrators can review products.");
 
-        var item = await _db.Items.FirstOrDefaultAsync(i => i.Id == itemId);
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        var item = await db.Items.FirstOrDefaultAsync(i => i.Id == itemId);
         if (item is null)
             return Fail("Product not found.");
         if (item.Status != ProductStatus.PendingApproval)
@@ -145,27 +150,28 @@ public sealed partial class ProductService
 
         item.Status = to;
         item.RejectionReason = reason;
-        return await TrySaveAsync(item,
+        return await TrySaveAsync(db, item,
             to == ProductStatus.Active ? "Product approved." : "Product rejected.",
             "review the product");
     }
 
     private async Task<Result<Item>> ChangeStatusAsync(
         string userId, int itemId, ProductStatus[] allowedFrom, ProductStatus to,
-        string done, Func<Item, Task<string?>>? check = null)
+        string done, Func<ApplicationDbContext, Item, Task<string?>>? check = null)
     {
-        var (item, denied) = await LoadAsync(userId, itemId);
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        var (item, denied) = await LoadAsync(db, userId, itemId);
         if (item is null)
             return denied!;
 
         if (!allowedFrom.Contains(item.Status))
             return Fail($"A {item.Status} product cannot be moved to {to}.");
 
-        if (check is not null && await check(item) is { } problem)
+        if (check is not null && await check(db, item) is { } problem)
             return Fail(problem);
 
         item.Status = to;
         item.RejectionReason = null;
-        return await TrySaveAsync(item, done, "update the product");
+        return await TrySaveAsync(db, item, done, "update the product");
     }
 }
