@@ -1,3 +1,5 @@
+using BazaarHub.Data;
+using BazaarHub.Services;
 using System.ComponentModel.DataAnnotations;
 
 namespace BazaarHub.Models;
@@ -23,10 +25,10 @@ public class CustomerInterest
 
     public int ItemId { get; set; }
 
-    [MaxLength(100)]
-    public string Category { get; set; } = "General";    // copied from Item at record time
+    [MaxLength(ValidationLimits.CategoryMaxLength)]
+    public string Category { get; set; } = CategoryRules.Default;    // copied from Item at record time
 
     public InteractionType Type { get; set; }
 
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime CreatedAt { get; set; }   // set by the recording service
 }

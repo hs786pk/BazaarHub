@@ -44,7 +44,7 @@ namespace BazaarHub.Models
         [Range(0, 1_000_000_000_000)]
         public decimal TotalPrice { get; set; }
 
-        public DateTime OrderedAt { get; set; } = DateTime.UtcNow;
+        public DateTime OrderedAt { get; set; }   // set by OrderService
 
         public OrderStatus Status { get; set; } = OrderStatus.Placed;
     }

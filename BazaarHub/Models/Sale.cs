@@ -25,7 +25,7 @@ namespace BazaarHub.Models
         [Range(0, 1_000_000_000_000)]
         public decimal TotalPrice { get; set; }
 
-        public DateTime SaleDate { get; set; } = DateTime.UtcNow;
+        public DateTime SaleDate { get; set; }   // set by SaleService
 
         // Who made this sale (a Shopkeeper)
         [Required]

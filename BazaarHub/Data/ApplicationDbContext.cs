@@ -28,26 +28,36 @@ namespace BazaarHub.Data
 
         public DbSet<Order> Orders { get; set; }
 
-        // Keeps Item.UpdatedAt current without every page remembering to set it.
+        // Stamps Item and ProductImage times so no page or service has to remember to.
         public override int SaveChanges(bool acceptAllChangesOnSuccess)
         {
-            TouchItems();
+            StampTimes();
             return base.SaveChanges(acceptAllChangesOnSuccess);
         }
 
         public override Task<int> SaveChangesAsync(
             bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
         {
-            TouchItems();
+            StampTimes();
             return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
         }
 
-        private void TouchItems()
+        private void StampTimes()
         {
-            foreach (var entry in ChangeTracker.Entries<Item>()
-                         .Where(e => e.State == EntityState.Modified))
+            var now = _time.GetUtcNow().UtcDateTime;
+
+            foreach (var entry in ChangeTracker.Entries<Item>())
             {
-                entry.Entity.UpdatedAt = _time.GetUtcNow().UtcDateTime;
+                if (entry.State == EntityState.Added)
+                    entry.Entity.CreatedAt = entry.Entity.UpdatedAt = now;
+                else if (entry.State == EntityState.Modified)
+                    entry.Entity.UpdatedAt = now;
+            }
+
+            foreach (var entry in ChangeTracker.Entries<ProductImage>()
+                         .Where(e => e.State == EntityState.Added))
+            {
+                entry.Entity.CreatedAt = now;
             }
         }
 
