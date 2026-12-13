@@ -7,12 +7,13 @@ namespace BazaarHub.Services;
 
 public interface IOrderService
 {
-    Task<Result<Order>> PlaceAsync(string customerId, int itemId, int quantity = 1, int? variantId = null);
-    Task<List<Order>> GetForCustomerAsync(string customerId);
-    Task<List<Order>> GetForShopkeeperAsync(string shopkeeperId);
-    Task<Result<Order>> FulfillAsync(string shopkeeperId, int orderId);
-    Task<Result<Order>> CancelByShopkeeperAsync(string shopkeeperId, int orderId);
-    Task<Result<Order>> CancelByCustomerAsync(string customerId, int orderId);
+    Task<Result<Order>> PlaceAsync(
+        string customerId, int itemId, int quantity = 1, int? variantId = null, CancellationToken ct = default);
+    Task<List<Order>> GetForCustomerAsync(string customerId, CancellationToken ct = default);
+    Task<List<Order>> GetForShopkeeperAsync(string shopkeeperId, CancellationToken ct = default);
+    Task<Result<Order>> FulfillAsync(string shopkeeperId, int orderId, CancellationToken ct = default);
+    Task<Result<Order>> CancelByShopkeeperAsync(string shopkeeperId, int orderId, CancellationToken ct = default);
+    Task<Result<Order>> CancelByCustomerAsync(string customerId, int orderId, CancellationToken ct = default);
 }
 
 public class OrderService : IOrderService
@@ -44,11 +45,12 @@ public class OrderService : IOrderService
         string customerId,
         int itemId,
         int quantity = 1,
-        int? variantId = null)
+        int? variantId = null,
+        CancellationToken ct = default)
     {
         try
         {
-            var result = await PlaceCoreAsync(customerId, itemId, quantity, variantId);
+            var result = await PlaceCoreAsync(customerId, itemId, quantity, variantId, ct);
 
             if (result.Ok)
                 _logger.LogInformation(
@@ -70,7 +72,8 @@ public class OrderService : IOrderService
         string customerId,
         int itemId,
         int quantity,
-        int? variantId)
+        int? variantId,
+        CancellationToken ct)
     {
         var currentUser = await _currentUser.GetVerifiedInRoleAsync(customerId, AppRoles.Customer, AppRoles.Admin);
         if (currentUser is null)
@@ -85,12 +88,12 @@ public class OrderService : IOrderService
         if (quantity > ValidationLimits.MaxQuantityPerTransaction)
             return new(false, "Requested quantity exceeds the allowed limit.");
 
-        await using var db = await _dbFactory.CreateDbContextAsync();
-        await using var tx = await db.Database.BeginTransactionAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
 
         var item = await db.Items
             .AsNoTracking()
-            .FirstOrDefaultAsync(i => i.Id == itemId);
+            .FirstOrDefaultAsync(i => i.Id == itemId, ct);
 
         if (item is null)
             return new(false, "That product no longer exists.");
@@ -107,12 +110,12 @@ public class OrderService : IOrderService
             variant = await db.ProductVariants
                 .AsNoTracking()
                 .FirstOrDefaultAsync(v =>
-                    v.Id == variantId && v.ItemId == itemId && v.IsActive);
+                    v.Id == variantId && v.ItemId == itemId && v.IsActive, ct);
 
             if (variant is null)
                 return new(false, "That option is not available.");
         }
-        else if (await db.ProductVariants.AnyAsync(v => v.ItemId == itemId && v.IsActive))
+        else if (await db.ProductVariants.AnyAsync(v => v.ItemId == itemId && v.IsActive, ct))
         {
             return new(false, "Please choose an option.");
         }
@@ -126,9 +129,9 @@ public class OrderService : IOrderService
             return new(false, "The order total is invalid.");
 
         if (!await _inventory.TryTakeAsync(
-                db, itemId, item.ShopId, variant?.Id, quantity, requireActiveProduct: true))
+                db, itemId, item.ShopId, variant?.Id, quantity, requireActiveProduct: true, ct: ct))
         {
-            var left = await _inventory.GetStockAsync(db, itemId, item.ShopId, variant?.Id);
+            var left = await _inventory.GetStockAsync(db, itemId, item.ShopId, variant?.Id, ct);
 
             return new(false, left.HasValue
                 ? left.Value <= 0
@@ -165,8 +168,10 @@ public class OrderService : IOrderService
             CreatedAt = now
         });
 
-        await db.SaveChangesAsync();
-        await tx.CommitAsync();
+        await db.SaveChangesAsync(ct);
+
+        // Not cancellable: once the commit starts, its outcome must not depend on the caller leaving.
+        await tx.CommitAsync(CancellationToken.None);
 
         return new(
             true,
@@ -174,13 +179,13 @@ public class OrderService : IOrderService
             order);
     }
 
-    public async Task<List<Order>> GetForCustomerAsync(string customerId)
+    public async Task<List<Order>> GetForCustomerAsync(string customerId, CancellationToken ct = default)
     {
         var currentUser = await _currentUser.GetVerifiedInRoleAsync(customerId, AppRoles.Customer, AppRoles.Admin);
         if (currentUser is null)
             return new();
 
-        await using var db = await _dbFactory.CreateDbContextAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
         return await db.Orders
             .AsNoTracking()
@@ -189,21 +194,21 @@ public class OrderService : IOrderService
             .Include(o => o.Shop)
             .OrderByDescending(o => o.OrderedAt)
             .Take(ValidationLimits.MaxOrdersPerList)
-            .ToListAsync();
+            .ToListAsync(ct);
     }
 
-    public async Task<List<Order>> GetForShopkeeperAsync(string shopkeeperId)
+    public async Task<List<Order>> GetForShopkeeperAsync(string shopkeeperId, CancellationToken ct = default)
     {
         var currentUser = await _currentUser.GetVerifiedInRoleAsync(shopkeeperId, AppRoles.Shopkeeper);
         if (currentUser is null)
             return new();
 
-        var shopIds = await _shopAccess.GetAssignedShopIdsAsync(currentUser.Id);
+        var shopIds = await _shopAccess.GetAssignedShopIdsAsync(currentUser.Id, ct);
 
         if (shopIds.Count == 0)
             return new();
 
-        await using var db = await _dbFactory.CreateDbContextAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
         return await db.Orders
             .AsNoTracking()
@@ -213,27 +218,28 @@ public class OrderService : IOrderService
             .Include(o => o.Customer)
             .OrderByDescending(o => o.OrderedAt)
             .Take(ValidationLimits.MaxOrdersPerList)
-            .ToListAsync();
+            .ToListAsync(ct);
     }
 
-    public Task<Result<Order>> FulfillAsync(string shopkeeperId, int orderId) =>
-        SetStatusAsync(shopkeeperId, null, orderId, OrderStatus.Fulfilled);
+    public Task<Result<Order>> FulfillAsync(string shopkeeperId, int orderId, CancellationToken ct = default) =>
+        SetStatusAsync(shopkeeperId, null, orderId, OrderStatus.Fulfilled, ct);
 
-    public Task<Result<Order>> CancelByShopkeeperAsync(string shopkeeperId, int orderId) =>
-        SetStatusAsync(shopkeeperId, null, orderId, OrderStatus.Cancelled);
+    public Task<Result<Order>> CancelByShopkeeperAsync(string shopkeeperId, int orderId, CancellationToken ct = default) =>
+        SetStatusAsync(shopkeeperId, null, orderId, OrderStatus.Cancelled, ct);
 
-    public Task<Result<Order>> CancelByCustomerAsync(string customerId, int orderId) =>
-        SetStatusAsync(null, customerId, orderId, OrderStatus.Cancelled);
+    public Task<Result<Order>> CancelByCustomerAsync(string customerId, int orderId, CancellationToken ct = default) =>
+        SetStatusAsync(null, customerId, orderId, OrderStatus.Cancelled, ct);
 
     private async Task<Result<Order>> SetStatusAsync(
         string? shopkeeperId,
         string? customerId,
         int orderId,
-        OrderStatus next)
+        OrderStatus next,
+        CancellationToken ct)
     {
         try
         {
-            var result = await SetStatusCoreAsync(shopkeeperId, customerId, orderId, next);
+            var result = await SetStatusCoreAsync(shopkeeperId, customerId, orderId, next, ct);
 
             if (result.Ok)
                 _logger.LogInformation(
@@ -255,7 +261,8 @@ public class OrderService : IOrderService
         string? shopkeeperId,
         string? customerId,
         int orderId,
-        OrderStatus next)
+        OrderStatus next,
+        CancellationToken ct)
     {
         if (orderId <= 0) return new(false, "Invalid order.");
 
@@ -278,12 +285,12 @@ public class OrderService : IOrderService
             return new(false, "Invalid authorization request.");
         }
 
-        await using var db = await _dbFactory.CreateDbContextAsync();
-        await using var tx = await db.Database.BeginTransactionAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
 
         var order = await db.Orders
             .AsNoTracking()
-            .FirstOrDefaultAsync(o => o.Id == orderId);
+            .FirstOrDefaultAsync(o => o.Id == orderId, ct);
 
         if (order == null)
             return new(false, "Order not found.");
@@ -304,7 +311,7 @@ public class OrderService : IOrderService
 
         if (shopkeeperId != null)
         {
-            var allowed = await _shopAccess.IsShopkeeperAssignedAsync(currentUser.Id, order.ShopId);
+            var allowed = await _shopAccess.IsShopkeeperAssignedAsync(currentUser.Id, order.ShopId, ct);
 
             if (!allowed)
             {
@@ -321,20 +328,21 @@ public class OrderService : IOrderService
 
         var updated = await db.Orders
             .Where(o => o.Id == orderId && o.Status == OrderStatus.Placed)
-            .ExecuteUpdateAsync(s => s.SetProperty(o => o.Status, next));
+            .ExecuteUpdateAsync(s => s.SetProperty(o => o.Status, next), ct);
 
         if (updated == 0)
             return new(false, "This order was just updated.");
 
         if (next == OrderStatus.Cancelled)
         {
-            if (!await _inventory.RestoreAsync(db, order.ItemId, order.ShopId, order.VariantId, order.Quantity))
+            if (!await _inventory.RestoreAsync(db, order.ItemId, order.ShopId, order.VariantId, order.Quantity, ct))
             {
                 return new(false, "Unable to restore product stock. The order was not cancelled.");
             }
         }
 
-        await tx.CommitAsync();
+        // Not cancellable: status change and stock restore must commit together or not at all.
+        await tx.CommitAsync(CancellationToken.None);
 
         var verb = next == OrderStatus.Fulfilled ? "fulfilled" : "cancelled";
 

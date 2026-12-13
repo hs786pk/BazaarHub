@@ -63,7 +63,9 @@ public sealed class SaleService(
         if (user is null)
             return new();
 
-        var shopIds = await shopAccess.GetAssignedShopIdsAsync(user.Id);
+        // GetMyShopsAsync
+        var shopIds = await shopAccess.GetAssignedShopIdsAsync(user.Id, ct);
+
 
         if (shopIds.Count == 0)
             return new();
@@ -80,7 +82,8 @@ public sealed class SaleService(
     public async Task<List<Item>> GetShopItemsAsync(int shopId, CancellationToken ct = default)
     {
         var user = await GetShopkeeperAsync();
-        if (user is null || !await shopAccess.IsShopkeeperAssignedAsync(user.Id, shopId))
+        // GetShopItemsAsync
+        if (user is null || !await shopAccess.IsShopkeeperAssignedAsync(user.Id, shopId, ct))
             return new();
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -96,8 +99,10 @@ public sealed class SaleService(
         int shopId, int itemId, CancellationToken ct = default)
     {
         var user = await GetShopkeeperAsync();
-        if (user is null || !await shopAccess.IsShopkeeperAssignedAsync(user.Id, shopId))
+        // GetActiveVariantsAsync
+        if (user is null || !await shopAccess.IsShopkeeperAssignedAsync(user.Id, shopId, ct))
             return new();
+
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
 
@@ -155,7 +160,8 @@ public sealed class SaleService(
         if (user is null)
             return new(false, "You are not authorized to make sales.");
 
-        if (shopId <= 0 || !await shopAccess.IsShopkeeperAssignedAsync(user.Id, shopId))
+        // RecordCoreAsync
+        if (shopId <= 0 || !await shopAccess.IsShopkeeperAssignedAsync(user.Id, shopId, ct))
             return new(false, "You are not assigned to the selected shop.");
 
         if (itemId <= 0)

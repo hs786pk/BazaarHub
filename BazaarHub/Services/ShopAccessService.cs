@@ -6,9 +6,9 @@ namespace BazaarHub.Services;
 
 public interface IShopAccessService
 {
-    Task<bool> IsShopkeeperAssignedAsync(string shopkeeperId, int shopId);
-    Task<List<int>> GetAssignedShopIdsAsync(string shopkeeperId);
-    Task<List<Shop>> GetAssignedShopsAsync(string shopkeeperId);
+    Task<bool> IsShopkeeperAssignedAsync(string shopkeeperId, int shopId, CancellationToken ct = default);
+    Task<List<int>> GetAssignedShopIdsAsync(string shopkeeperId, CancellationToken ct = default);
+    Task<List<Shop>> GetAssignedShopsAsync(string shopkeeperId, CancellationToken ct = default);
 }
 
 /// <summary>
@@ -24,47 +24,47 @@ public sealed class ShopAccessService : IShopAccessService
         _dbFactory = dbFactory;
     }
 
-    public async Task<bool> IsShopkeeperAssignedAsync(string shopkeeperId, int shopId)
+    public async Task<bool> IsShopkeeperAssignedAsync(string shopkeeperId, int shopId, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(shopkeeperId) || shopId <= 0)
             return false;
 
-        await using var db = await _dbFactory.CreateDbContextAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
         return await db.ShopAssignments
             .AsNoTracking()
-            .AnyAsync(a => a.ShopkeeperId == shopkeeperId && a.ShopId == shopId);
+            .AnyAsync(a => a.ShopkeeperId == shopkeeperId && a.ShopId == shopId, ct);
     }
 
-    public async Task<List<int>> GetAssignedShopIdsAsync(string shopkeeperId)
+    public async Task<List<int>> GetAssignedShopIdsAsync(string shopkeeperId, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(shopkeeperId))
             return new List<int>();
 
-        await using var db = await _dbFactory.CreateDbContextAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
         return await db.ShopAssignments
             .AsNoTracking()
             .Where(a => a.ShopkeeperId == shopkeeperId)
             .Select(a => a.ShopId)
-            .ToListAsync();
+            .ToListAsync(ct);
     }
 
-    public async Task<List<Shop>> GetAssignedShopsAsync(string shopkeeperId)
+    public async Task<List<Shop>> GetAssignedShopsAsync(string shopkeeperId, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(shopkeeperId))
             return new();
 
-        var ids = await GetAssignedShopIdsAsync(shopkeeperId);
+        var ids = await GetAssignedShopIdsAsync(shopkeeperId, ct);
         if (ids.Count == 0)
             return new();
 
-        await using var db = await _dbFactory.CreateDbContextAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
         return await db.Shops
             .AsNoTracking()
             .Where(s => ids.Contains(s.Id))
             .OrderBy(s => s.Name)
-            .ToListAsync();
+            .ToListAsync(ct);
     }
 }
