@@ -20,7 +20,7 @@ public interface ISaleService
     /// <summary>Shops the signed-in shopkeeper is assigned to.</summary>
     Task<List<Shop>> GetMyShopsAsync(CancellationToken ct = default);
 
-    /// <summary>Items of an assigned shop. Empty if the caller is not assigned.</summary>
+    /// <summary>Sellable (active) items of an assigned shop. Empty if the caller is not assigned.</summary>
     Task<List<Item>> GetShopItemsAsync(int shopId, CancellationToken ct = default);
 
     /// <summary>Active variants of an item in an assigned shop.</summary>
@@ -84,7 +84,7 @@ public sealed class SaleService(
 
         return await db.Items
             .AsNoTracking()
-            .Where(i => i.ShopId == shopId)
+            .Where(i => i.ShopId == shopId && i.Status == ProductStatus.Active)
             .OrderBy(i => i.Name)
             .ToListAsync(ct);
     }
@@ -174,6 +174,10 @@ public sealed class SaleService(
         if (item is null)
             return new(false, "The selected item does not belong to this shop.");
 
+        // Same rule as customer orders: only approved, live products can be sold.
+        if (item.Status != ProductStatus.Active)
+            return new(false, "That product is not available for sale.");
+
         ProductVariant? variant = null;
         if (await db.ProductVariants.AnyAsync(v => v.ItemId == itemId && v.IsActive, ct))
         {
@@ -196,7 +200,9 @@ public sealed class SaleService(
         if (priceCheck == PriceCheck.TotalOverflow)
             return new(false, "The sale total is too large.");
 
-        if (!await inventory.TryTakeAsync(db, item.Id, item.ShopId, variant?.Id, quantity, ct: ct))
+        // requireActiveProduct also covers a product archived after the check above.
+        if (!await inventory.TryTakeAsync(
+                db, item.Id, item.ShopId, variant?.Id, quantity, requireActiveProduct: true, ct: ct))
         {
             var left = await inventory.GetStockAsync(db, item.Id, item.ShopId, variant?.Id, ct);
 

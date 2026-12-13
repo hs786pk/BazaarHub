@@ -39,7 +39,7 @@
         @foreach (var sale in history.Items)
         {
             <tr>
-                <td>@sale.SaleDate.ToString("g")</td>
+                <td>@sale.SaleDate.ToLocalTime().ToString("g")</td>
                 <td>@sale.Shop.Name</td>
                 <td>
                     @sale.Item.Name
