@@ -1,4 +1,3 @@
-using BazaarHub.Models;
 using BazaarHub.Services;
 using Microsoft.AspNetCore.Components;
 
@@ -6,19 +5,35 @@ namespace BazaarHub.Components.Pages
 {
     public partial class SalesHistory
     {
+        private const int PageSize = 25;
+
         [Inject] private ISaleService SalesService { get; set; } = default!;
 
-        List<Sale> sales = new();
-        long totalItemsSold = 0;
-        decimal totalRevenue = 0;
+        private SalesPage history = SalesPage.Empty;
+        private string? errorMessage;
+        private bool busy;
 
-        protected override async Task OnInitializedAsync()
+        private int TotalPages => Math.Max(1, (int)Math.Ceiling(history.Total / (double)PageSize));
+
+        protected override Task OnInitializedAsync() => LoadAsync(1);
+
+        private async Task LoadAsync(int target)
         {
-            // Aggregates reflect the loaded recent window only.
-            sales = await SalesService.GetHistoryAsync();
+            if (busy) return;
 
-            totalItemsSold = sales.Sum(s => (long)s.QuantitySold);
-            totalRevenue = sales.Sum(s => s.TotalPrice);
+            busy = true;
+            try
+            {
+                var result = await SalesService.GetHistoryAsync(target, PageSize);
+
+                // On failure the rows already shown stay on screen.
+                errorMessage = result is null ? "Could not load sales history. Please try again." : null;
+                history = result ?? history;
+            }
+            finally
+            {
+                busy = false;
+            }
         }
     }
 }

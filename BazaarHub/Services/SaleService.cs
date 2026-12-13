@@ -5,6 +5,12 @@ using System.Data.Common;
 
 namespace BazaarHub.Services;
 
+/// <summary>One page of sales. The counts and totals cover every sale, not only this page.</summary>
+public sealed record SalesPage(List<Sale> Items, int Total, int Page, long ItemsSold, decimal Revenue)
+{
+    public static SalesPage Empty { get; } = new(new(), 0, 1, 0, 0);
+}
+
 public interface ISaleService
 {
     /// <summary>Records a counter sale for the signed-in shopkeeper.</summary>
@@ -19,8 +25,8 @@ public interface ISaleService
     /// <summary>Active variants of an item in an assigned shop.</summary>
     Task<List<ProductVariant>> GetActiveVariantsAsync(int shopId, int itemId);
 
-    /// <summary>The signed-in shopkeeper's most recent sales.</summary>
-    Task<List<Sale>> GetHistoryAsync();
+    /// <summary>The signed-in shopkeeper's sales, newest first. Null if loading failed.</summary>
+    Task<SalesPage?> GetHistoryAsync(int page, int pageSize);
 }
 
 public sealed class SaleService(
@@ -31,6 +37,8 @@ public sealed class SaleService(
     TimeProvider time,
     ILogger<SaleService> logger) : ISaleService
 {
+    private const int MaxPageSize = 100;
+
     public async Task<Result<Sale>> RecordAsync(int shopId, int itemId, int? variantId, int quantity)
     {
         try
@@ -97,29 +105,43 @@ public sealed class SaleService(
             .ToListAsync();
     }
 
-    public async Task<List<Sale>> GetHistoryAsync()
+    public async Task<SalesPage?> GetHistoryAsync(int page, int pageSize)
     {
         var user = await GetShopkeeperAsync();
         if (user is null)
-            return new();
+            return SalesPage.Empty;
 
         try
         {
             await using var db = await dbFactory.CreateDbContextAsync();
 
-            return await db.Sales
+            var query = db.Sales
                 .AsNoTracking()
-                .Where(s => s.ShopkeeperId == user.Id)
+                .Where(s => s.ShopkeeperId == user.Id);
+
+            var total = await query.CountAsync();
+            var itemsSold = await query.SumAsync(s => (long)s.QuantitySold);
+            var revenue = await query.SumAsync(s => s.TotalPrice);
+
+            pageSize = Math.Clamp(pageSize, 1, MaxPageSize);
+            var lastPage = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
+            page = Math.Clamp(page, 1, lastPage);
+
+            var sales = await query
                 .Include(s => s.Shop)
                 .Include(s => s.Item)
                 .OrderByDescending(s => s.SaleDate)
-                .Take(ValidationLimits.MaxSalesHistory)
+                .ThenByDescending(s => s.Id)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
                 .ToListAsync();
+
+            return new(sales, total, page, itemsSold, revenue);
         }
         catch (DbException ex)
         {
             logger.LogError(ex, "Failed to load sales history for shopkeeper {UserId}.", user.Id);
-            return new();
+            return null;
         }
     }
 

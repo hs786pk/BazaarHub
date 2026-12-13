@@ -9,14 +9,19 @@
 
 <h3>My Sales History</h3>
 
+@if (errorMessage is not null)
+{
+    <div class="alert alert-danger">@errorMessage</div>
+}
+
 <div class="summary-cards">
     <div class="summary-card">
         <span class="summary-label">Total Items Sold</span>
-        <span class="summary-value">@totalItemsSold</span>
+        <span class="summary-value">@history.ItemsSold</span>
     </div>
     <div class="summary-card">
         <span class="summary-label">Total Revenue</span>
-        <span class="summary-value price">Rs. @totalRevenue.ToString("N2")</span>
+        <span class="summary-value price">Rs. @history.Revenue.ToString("N2")</span>
     </div>
 </div>
 
@@ -31,7 +36,7 @@
         </tr>
     </thead>
     <tbody>
-        @foreach (var sale in sales)
+        @foreach (var sale in history.Items)
         {
             <tr>
                 <td>@sale.SaleDate.ToString("g")</td>
@@ -49,3 +54,12 @@
         }
     </tbody>
 </table>
+
+@if (TotalPages > 1)
+{
+    <nav aria-label="Sales pages" style="display:flex; align-items:center; gap:0.75rem;">
+        <button class="btn btn-sm btn-secondary" disabled="@(busy || history.Page <= 1)" @onclick="() => LoadAsync(history.Page - 1)">Previous</button>
+        <span class="meta">Page @history.Page of @TotalPages</span>
+        <button class="btn btn-sm btn-secondary" disabled="@(busy || history.Page >= TotalPages)" @onclick="() => LoadAsync(history.Page + 1)">Next</button>
+    </nav>
+}
