@@ -104,8 +104,8 @@ public sealed partial class ProductService
         }
 
         var cat = CategoryRules.Normalize(category);
-        if (cat == CategoryRules.Default)
-            query = query.Where(i => i.Category == null || i.Category == "" || i.Category == cat);
+        if (CategoryRules.IsDefault(cat))
+            query = query.Where(i => i.Category == null || i.Category == "" || i.Category == CategoryRules.Default);
         else if (cat is not null)
             query = query.Where(i => i.Category == cat);
 
