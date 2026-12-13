@@ -7,8 +7,6 @@ using System.Data.Common;
 
 namespace BazaarHub.Services;
 
-public sealed record ShopkeeperAdminResult(bool Ok, string Message);
-
 public sealed class ShopkeeperOverview
 {
     public List<Shop> Shops { get; init; } = new();
@@ -18,9 +16,11 @@ public sealed class ShopkeeperOverview
 
 public interface IShopkeeperAdminService
 {
-    Task<ShopkeeperOverview> GetOverviewAsync(string adminId);
-    Task<ShopkeeperAdminResult> CreateAsync(string adminId, string email, string password, IReadOnlyList<int> shopIds);
-    Task<ShopkeeperAdminResult> RemoveAssignmentAsync(string adminId, int assignmentId);
+    Task<ShopkeeperOverview> GetOverviewAsync(string adminId, CancellationToken ct = default);
+    Task<Result<ApplicationUser>> CreateAsync(
+        string adminId, string email, string password, IReadOnlyList<int> shopIds, CancellationToken ct = default);
+    Task<Result<ShopAssignment>> RemoveAssignmentAsync(
+        string adminId, int assignmentId, CancellationToken ct = default);
 }
 
 /// <summary>
@@ -34,7 +34,7 @@ public sealed class ShopkeeperAdminService(
     ICurrentUserService currentUser,
     ILogger<ShopkeeperAdminService> logger) : IShopkeeperAdminService
 {
-    public async Task<ShopkeeperOverview> GetOverviewAsync(string adminId)
+    public async Task<ShopkeeperOverview> GetOverviewAsync(string adminId, CancellationToken ct = default)
     {
         if (await AdminAsync(adminId) is null)
             return new();
@@ -46,11 +46,11 @@ public sealed class ShopkeeperAdminService(
         var shops = await db.Shops
             .AsNoTracking()
             .OrderBy(s => s.Name)
-            .ToListAsync();
+            .ToListAsync(ct);
 
         var assignments = await db.ShopAssignments
             .AsNoTracking()
-            .ToListAsync();
+            .ToListAsync(ct);
 
         var users = await userManager.GetUsersInRoleAsync(AppRoles.Shopkeeper);
 
@@ -62,8 +62,8 @@ public sealed class ShopkeeperAdminService(
         };
     }
 
-    public async Task<ShopkeeperAdminResult> CreateAsync(
-        string adminId, string email, string password, IReadOnlyList<int> shopIds)
+    public async Task<Result<ApplicationUser>> CreateAsync(
+        string adminId, string email, string password, IReadOnlyList<int> shopIds, CancellationToken ct = default)
     {
         var admin = await AdminAsync(adminId);
         if (admin is null)
@@ -98,7 +98,7 @@ public sealed class ShopkeeperAdminService(
             .AsNoTracking()
             .Where(s => distinctIds.Contains(s.Id))
             .Select(s => s.Id)
-            .ToListAsync();
+            .ToListAsync(ct);
 
         if (validShopIds.Count != distinctIds.Count)
             return new(false, "One or more selected shops do not exist.");
@@ -110,20 +110,20 @@ public sealed class ShopkeeperAdminService(
             EmailConfirmed = true
         };
 
-        await using var tx = await db.Database.BeginTransactionAsync();
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
         try
         {
             var createResult = await userManager.CreateAsync(user, password);
             if (!createResult.Succeeded)
             {
-                await tx.RollbackAsync();
+                await tx.RollbackAsync(CancellationToken.None);
                 return new(false, string.Join(" ", createResult.Errors.Select(e => e.Description)));
             }
 
             var roleResult = await userManager.AddToRoleAsync(user, AppRoles.Shopkeeper);
             if (!roleResult.Succeeded)
             {
-                await tx.RollbackAsync();
+                await tx.RollbackAsync(CancellationToken.None);
                 logger.LogError("Shopkeeper role assignment failed for a newly created account.");
                 return new(false, "The shopkeeper account could not be assigned its required role.");
             }
@@ -137,8 +137,10 @@ public sealed class ShopkeeperAdminService(
                 });
             }
 
-            await db.SaveChangesAsync();
-            await tx.CommitAsync();
+            await db.SaveChangesAsync(ct);
+
+            // Not cancellable: account, role and assignments must commit together or not at all.
+            await tx.CommitAsync(CancellationToken.None);
         }
         catch (Exception ex) when (ex is DbUpdateException or DbException)
         {
@@ -151,10 +153,11 @@ public sealed class ShopkeeperAdminService(
             "Admin {AdminId} created shopkeeper {ShopkeeperId} with {ShopCount} shop assignment(s).",
             admin.Id, user.Id, validShopIds.Count);
 
-        return new(true, $"Shopkeeper '{email}' created and assigned to {validShopIds.Count} shop(s).");
+        return new(true, $"Shopkeeper '{email}' created and assigned to {validShopIds.Count} shop(s).", user);
     }
 
-    public async Task<ShopkeeperAdminResult> RemoveAssignmentAsync(string adminId, int assignmentId)
+    public async Task<Result<ShopAssignment>> RemoveAssignmentAsync(
+        string adminId, int assignmentId, CancellationToken ct = default)
     {
         var admin = await AdminAsync(adminId);
         if (admin is null)
@@ -167,7 +170,7 @@ public sealed class ShopkeeperAdminService(
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
 
         var existing = await db.ShopAssignments
-            .FirstOrDefaultAsync(a => a.Id == assignmentId);
+            .FirstOrDefaultAsync(a => a.Id == assignmentId, ct);
 
         if (existing is null)
             return new(false, "The selected assignment no longer exists.");
@@ -175,7 +178,7 @@ public sealed class ShopkeeperAdminService(
         try
         {
             db.ShopAssignments.Remove(existing);
-            await db.SaveChangesAsync();
+            await db.SaveChangesAsync(ct);
         }
         catch (Exception ex) when (ex is DbUpdateException or DbException)
         {
@@ -187,7 +190,7 @@ public sealed class ShopkeeperAdminService(
             "Admin {AdminId} removed assignment of shopkeeper {ShopkeeperId} from shop {ShopId}.",
             admin.Id, existing.ShopkeeperId, existing.ShopId);
 
-        return new(true, "Shop assignment removed successfully.");
+        return new(true, "Shop assignment removed successfully.", existing);
     }
 
     private Task<ApplicationUser?> AdminAsync(string userId) =>

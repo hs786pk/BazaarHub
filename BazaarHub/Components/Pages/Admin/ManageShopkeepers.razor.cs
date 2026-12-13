@@ -7,10 +7,14 @@ using System.Security.Claims;
 
 namespace BazaarHub.Components.Pages.Admin
 {
-    public partial class ManageShopkeepers
+    public partial class ManageShopkeepers : IDisposable
     {
         [Inject] private AuthenticationStateProvider AuthenticationStateProvider { get; set; } = default!;
         [Inject] private IShopkeeperAdminService Admin { get; set; } = default!;
+
+        // Cancelled when the admin leaves the page. Blazor ignores the cancelled
+        // task of a lifecycle method or event handler, so no extra catch is needed.
+        private readonly CancellationTokenSource cts = new();
 
         List<Shop> allShops = new();
         List<ApplicationUser> shopkeepers = new();
@@ -24,6 +28,12 @@ namespace BazaarHub.Components.Pages.Admin
         string? successMessage;
         string adminId = "";
 
+        public void Dispose()
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
+
         protected override async Task OnInitializedAsync()
         {
             var state = await AuthenticationStateProvider.GetAuthenticationStateAsync();
@@ -35,7 +45,7 @@ namespace BazaarHub.Components.Pages.Admin
         {
             errorMessage = null;
 
-            var overview = await Admin.GetOverviewAsync(adminId);
+            var overview = await Admin.GetOverviewAsync(adminId, cts.Token);
             allShops = overview.Shops;
             shopkeepers = overview.Shopkeepers;
             allAssignments = overview.Assignments;
@@ -73,7 +83,7 @@ namespace BazaarHub.Components.Pages.Admin
         {
             errorMessage = successMessage = null;
 
-            var result = await Admin.CreateAsync(adminId, newEmail, newPassword, selectedShopIds);
+            var result = await Admin.CreateAsync(adminId, newEmail, newPassword, selectedShopIds, cts.Token);
             if (!result.Ok)
             {
                 errorMessage = result.Message;
@@ -103,7 +113,7 @@ namespace BazaarHub.Components.Pages.Admin
                 return;
             }
 
-            var result = await Admin.RemoveAssignmentAsync(adminId, assignment.Id);
+            var result = await Admin.RemoveAssignmentAsync(adminId, assignment.Id, cts.Token);
             if (!result.Ok)
             {
                 errorMessage = result.Message;

@@ -6,10 +6,14 @@ using System.Security.Claims;
 
 namespace BazaarHub.Components.Pages.Admin
 {
-    public partial class ManageShops
+    public partial class ManageShops : IDisposable
     {
         [Inject] private AuthenticationStateProvider AuthStateProvider { get; set; } = default!;
         [Inject] private IShopService Shops { get; set; } = default!;
+
+        // Cancelled when the admin leaves the page. Blazor ignores the cancelled
+        // task of a lifecycle method or event handler, so no extra catch is needed.
+        private readonly CancellationTokenSource cts = new();
 
         List<Shop> shops = new();
         string adminId = "";
@@ -18,6 +22,12 @@ namespace BazaarHub.Components.Pages.Admin
         string? errorMessage;
         string? successMessage;
         int? pendingDeleteId;
+
+        public void Dispose()
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
 
         protected override async Task OnInitializedAsync()
         {
@@ -30,7 +40,7 @@ namespace BazaarHub.Components.Pages.Admin
         async Task LoadShops()
         {
             errorMessage = null;
-            shops = await Shops.GetAllAsync(adminId);
+            shops = await Shops.GetAllAsync(adminId, cts.Token);
 
             if (shops.Count == 0 && string.IsNullOrEmpty(adminId))
                 errorMessage = "You are not authorized to manage shops.";
@@ -40,7 +50,7 @@ namespace BazaarHub.Components.Pages.Admin
         {
             errorMessage = successMessage = null;
 
-            var result = await Shops.CreateAsync(adminId, newShopName, newShopLocation);
+            var result = await Shops.CreateAsync(adminId, newShopName, newShopLocation, cts.Token);
             if (!result.Ok)
             {
                 errorMessage = result.Message;
@@ -73,7 +83,7 @@ namespace BazaarHub.Components.Pages.Admin
             }
 
             pendingDeleteId = null;
-            var result = await Shops.DeleteAsync(adminId, shopId);
+            var result = await Shops.DeleteAsync(adminId, shopId, cts.Token);
 
             if (!result.Ok)
             {
