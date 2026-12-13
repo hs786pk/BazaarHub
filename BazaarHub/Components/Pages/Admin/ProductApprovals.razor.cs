@@ -10,6 +10,8 @@ namespace BazaarHub.Components.Pages.Admin
 {
     public partial class ProductApprovals
     {
+        private const int PageSize = 20;
+
         [Inject] private AuthenticationStateProvider AuthProvider { get; set; } = default!;
         [Inject] private IProductService Products { get; set; } = default!;
         [Inject] private ILogger<ProductApprovals> Logger { get; set; } = default!;
@@ -21,6 +23,10 @@ namespace BazaarHub.Components.Pages.Admin
         private int? rejectingId;
         private string rejectReason = string.Empty;
         private List<Item> products = new();
+        private int currentPage = 1;
+        private int totalItems;
+
+        private int TotalPages => Math.Max(1, (int)Math.Ceiling(totalItems / (double)PageSize));
 
         protected override async Task OnInitializedAsync()
         {
@@ -32,7 +38,34 @@ namespace BazaarHub.Components.Pages.Admin
         private async Task Reload()
         {
             if (string.IsNullOrEmpty(userId)) return;
-            products = await Products.GetPendingApprovalAsync(userId);
+            var result = await Products.GetPendingApprovalAsync(userId, currentPage, PageSize);
+            products = result.Items;
+            totalItems = result.Total;
+            currentPage = result.Page;
+        }
+
+        private async Task GoToPage(int target)
+        {
+            if (busy || target < 1 || target > TotalPages) return;
+
+            busy = true;
+            try
+            {
+                currentPage = target;
+                rejectingId = null;
+                message = null;
+                await Reload();
+            }
+            catch (Exception ex) when (ex is DbUpdateException or DbException)
+            {
+                Logger.LogError(ex, "Failed to load approvals page {Page} for admin {UserId}.", target, userId);
+                message = "Could not load that page. Please try again.";
+                messageIsError = true;
+            }
+            finally
+            {
+                busy = false;
+            }
         }
 
         private Task Approve(int id) => Run(() => Products.ApproveAsync(userId, id));

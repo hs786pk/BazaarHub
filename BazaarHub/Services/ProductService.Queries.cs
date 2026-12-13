@@ -182,20 +182,31 @@ public sealed partial class ProductService
         return item is not null && await CanManageAsync(user, item.ShopId) ? item : null;
     }
 
-    public async Task<List<Item>> GetPendingApprovalAsync(string adminId)
+    public async Task<CatalogPage> GetPendingApprovalAsync(string adminId, int page, int pageSize)
     {
         if (await AdminAsync(adminId) is null)
-            return new();
+            return new(new(), 0, 1);
 
         await using var db = await _dbFactory.CreateDbContextAsync();
 
-        return await db.Items
+        var query = db.Items
             .AsNoTracking()
-            .Where(i => i.Status == ProductStatus.PendingApproval)
+            .Where(i => i.Status == ProductStatus.PendingApproval);
+        var total = await query.CountAsync();
+
+        pageSize = Math.Clamp(pageSize, 1, MaxCatalogPageSize);
+        var lastPage = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
+        page = Math.Clamp(page, 1, lastPage);
+
+        var items = await query
             .Include(i => i.Shop)
             .Include(i => i.Images.Where(p => p.IsPrimary))
             .OrderBy(i => i.UpdatedAt)
-            .Take(ValidationLimits.MaxPendingApprovals)
+            .ThenBy(i => i.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
             .ToListAsync();
+
+        return new(items, total, page);
     }
 }

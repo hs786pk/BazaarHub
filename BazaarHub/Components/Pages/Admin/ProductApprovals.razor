@@ -83,4 +83,13 @@ else
             }
         </tbody>
     </table>
+
+    @if (TotalPages > 1)
+    {
+        <nav aria-label="Approval pages" style="display:flex; align-items:center; gap:0.75rem;">
+            <button class="btn btn-sm btn-secondary" disabled="@(busy || currentPage <= 1)" @onclick="() => GoToPage(currentPage - 1)">Previous</button>
+            <span class="meta">Page @currentPage of @TotalPages</span>
+            <button class="btn btn-sm btn-secondary" disabled="@(busy || currentPage >= TotalPages)" @onclick="() => GoToPage(currentPage + 1)">Next</button>
+        </nav>
+    }
 }

@@ -25,7 +25,8 @@ public interface IProductService
     Task<Result<Item>> AddImageAsync(string userId, int itemId, Stream content);
     Task<Result<Item>> DeleteImageAsync(string userId, int imageId);
     Task<Result<Item>> SetPrimaryImageAsync(string userId, int itemId, int imageId);
-    Task<List<Item>> GetPendingApprovalAsync(string adminId);
+    /// <summary>One page of products waiting for approval, oldest first.</summary>
+    Task<CatalogPage> GetPendingApprovalAsync(string adminId, int page, int pageSize);
     Task<Result<Item>> ApproveAsync(string adminId, int itemId);
     Task<Result<Item>> RejectAsync(string adminId, int itemId, string reason);
 }
