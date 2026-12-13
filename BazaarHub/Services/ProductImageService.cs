@@ -13,8 +13,8 @@ namespace BazaarHub.Services;
 public interface IProductImageService
 {
     Task<Result<ProductImage>> SaveAsync(int itemId, Stream content, CancellationToken ct = default);
-    Task<bool> DeleteAsync(int imageId);
-    Task<bool> SetPrimaryAsync(int itemId, int imageId);
+    Task<bool> DeleteAsync(int imageId, CancellationToken ct = default);
+    Task<bool> SetPrimaryAsync(int itemId, int imageId, CancellationToken ct = default);
     void DeleteFiles(IEnumerable<string> relativePaths);
 }
 
@@ -97,26 +97,26 @@ public sealed class ProductImageService : IProductImageService
     public Task<Result<ProductImage>> SaveAsync(int itemId, Stream content, CancellationToken ct = default) =>
         WithLockAsync(itemId, () => SaveCoreAsync(itemId, content, ct), ct);
 
-    public async Task<bool> DeleteAsync(int imageId)
+    public async Task<bool> DeleteAsync(int imageId, CancellationToken ct = default)
     {
-        await using var db = await _dbFactory.CreateDbContextAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
         var itemId = await db.ProductImages
             .AsNoTracking()
             .Where(i => i.Id == imageId)
             .Select(i => (int?)i.ItemId)
-            .FirstOrDefaultAsync();
+            .FirstOrDefaultAsync(ct);
 
         return itemId is not null &&
-               await WithLockAsync(itemId.Value, () => DeleteCoreAsync(imageId));
+               await WithLockAsync(itemId.Value, () => DeleteCoreAsync(imageId, ct), ct);
     }
 
-    public Task<bool> SetPrimaryAsync(int itemId, int imageId) =>
-        WithLockAsync(itemId, () => SetPrimaryCoreAsync(itemId, imageId));
+    public Task<bool> SetPrimaryAsync(int itemId, int imageId, CancellationToken ct = default) =>
+        WithLockAsync(itemId, () => SetPrimaryCoreAsync(itemId, imageId, ct), ct);
 
     private async Task<Result<ProductImage>> SaveCoreAsync(int itemId, Stream content, CancellationToken ct)
     {
-        await using var db = await _dbFactory.CreateDbContextAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
         if (!await db.Items.AnyAsync(i => i.Id == itemId, ct))
             return new(false, "Product not found.");
@@ -219,6 +219,12 @@ public sealed class ProductImageService : IProductImageService
             _logger.LogWarning(ex, "Image processing failed for item {ItemId}.", itemId);
             return new(false, "The image could not be processed.");
         }
+        catch (OperationCanceledException)
+        {
+            // Cancelled mid-write: remove whatever was already written, then let the cancel pass on.
+            DeleteFiles(new[] { relMain, relThumb });
+            throw;
+        }
 
         var entity = new ProductImage
         {
@@ -236,7 +242,8 @@ public sealed class ProductImageService : IProductImageService
         db.ProductImages.Add(entity);
         try
         {
-            await db.SaveChangesAsync(ct);
+            // Not cancellable: the row and its files must either both exist or both be gone.
+            await db.SaveChangesAsync(CancellationToken.None);
         }
         catch (DbUpdateException ex)
         {
@@ -249,19 +256,19 @@ public sealed class ProductImageService : IProductImageService
         return new(true, "Image uploaded.", entity);
     }
 
-    private async Task<bool> DeleteCoreAsync(int imageId)
+    private async Task<bool> DeleteCoreAsync(int imageId, CancellationToken ct)
     {
-        await using var db = await _dbFactory.CreateDbContextAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
-        var image = await db.ProductImages.AsNoTracking().FirstOrDefaultAsync(i => i.Id == imageId);
+        var image = await db.ProductImages.AsNoTracking().FirstOrDefaultAsync(i => i.Id == imageId, ct);
         if (image is null)
             return false;
 
         try
         {
-            await using var tx = await db.Database.BeginTransactionAsync();
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
 
-            await db.ProductImages.Where(i => i.Id == imageId).ExecuteDeleteAsync();
+            await db.ProductImages.Where(i => i.Id == imageId).ExecuteDeleteAsync(ct);
 
             // Promote after the delete so two primaries never exist at once.
             if (image.IsPrimary)
@@ -270,14 +277,15 @@ public sealed class ProductImageService : IProductImageService
                     .Where(i => i.ItemId == image.ItemId)
                     .OrderBy(i => i.SortOrder)
                     .Select(i => (int?)i.Id)
-                    .FirstOrDefaultAsync();
+                    .FirstOrDefaultAsync(ct);
 
                 if (nextId is not null)
                     await db.ProductImages.Where(i => i.Id == nextId)
-                        .ExecuteUpdateAsync(s => s.SetProperty(i => i.IsPrimary, true));
+                        .ExecuteUpdateAsync(s => s.SetProperty(i => i.IsPrimary, true), ct);
             }
 
-            await tx.CommitAsync();
+            // Not cancellable: once the commit starts, files below must match its outcome.
+            await tx.CommitAsync(CancellationToken.None);
         }
         catch (Exception ex) when (ex is DbUpdateException or System.Data.Common.DbException)
         {
@@ -290,26 +298,26 @@ public sealed class ProductImageService : IProductImageService
         return true;
     }
 
-    private async Task<bool> SetPrimaryCoreAsync(int itemId, int imageId)
+    private async Task<bool> SetPrimaryCoreAsync(int itemId, int imageId, CancellationToken ct)
     {
-        await using var db = await _dbFactory.CreateDbContextAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
-        if (!await db.ProductImages.AnyAsync(i => i.Id == imageId && i.ItemId == itemId))
+        if (!await db.ProductImages.AnyAsync(i => i.Id == imageId && i.ItemId == itemId, ct))
             return false;
 
         try
         {
-            await using var tx = await db.Database.BeginTransactionAsync();
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
 
             // Clear first, then set, so the one-primary index is never violated.
             await db.ProductImages
                 .Where(i => i.ItemId == itemId && i.IsPrimary && i.Id != imageId)
-                .ExecuteUpdateAsync(s => s.SetProperty(i => i.IsPrimary, false));
+                .ExecuteUpdateAsync(s => s.SetProperty(i => i.IsPrimary, false), ct);
             await db.ProductImages
                 .Where(i => i.Id == imageId)
-                .ExecuteUpdateAsync(s => s.SetProperty(i => i.IsPrimary, true));
+                .ExecuteUpdateAsync(s => s.SetProperty(i => i.IsPrimary, true), ct);
 
-            await tx.CommitAsync();
+            await tx.CommitAsync(CancellationToken.None);
             return true;
         }
         catch (Exception ex) when (ex is DbUpdateException or System.Data.Common.DbException)

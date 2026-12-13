@@ -6,29 +6,30 @@ namespace BazaarHub.Services;
 
 public interface IProductService
 {
-    Task<CatalogPage> GetCatalogPageAsync(string userId, string? search, string? category, int page, int pageSize);
-    Task<List<string>> GetCatalogCategoriesAsync(string userId);
+    Task<CatalogPage> GetCatalogPageAsync(
+        string userId, string? search, string? category, int page, int pageSize, CancellationToken ct = default);
+    Task<List<string>> GetCatalogCategoriesAsync(string userId, CancellationToken ct = default);
 
     /// <summary>Normalized categories already stored on any product. Admin item form only.</summary>
-    Task<List<string>> GetCategorySuggestionsAsync(string adminId);
+    Task<List<string>> GetCategorySuggestionsAsync(string adminId, CancellationToken ct = default);
 
     /// <summary>One page of products in the signed-in shopkeeper's shops, newest first.</summary>
-    Task<CatalogPage> GetMyProductsAsync(string userId, int page, int pageSize);
-    Task<List<Item>> GetShopProductsAsync(string adminId, int shopId);
-    Task<Item?> GetForEditAsync(string userId, int itemId);
-    Task<Result<Item>> CreateAsync(string userId, int shopId, ProductInput input);
-    Task<Result<Item>> UpdateAsync(string userId, int itemId, ProductInput input);
-    Task<Result<Item>> SubmitForApprovalAsync(string userId, int itemId);
-    Task<Result<Item>> DeactivateAsync(string userId, int itemId);
-    Task<Result<Item>> ReactivateAsync(string userId, int itemId);
-    Task<Result<Item>> DeleteAsync(string userId, int itemId);
-    Task<Result<Item>> AddImageAsync(string userId, int itemId, Stream content);
-    Task<Result<Item>> DeleteImageAsync(string userId, int imageId);
-    Task<Result<Item>> SetPrimaryImageAsync(string userId, int itemId, int imageId);
+    Task<CatalogPage> GetMyProductsAsync(string userId, int page, int pageSize, CancellationToken ct = default);
+    Task<List<Item>> GetShopProductsAsync(string adminId, int shopId, CancellationToken ct = default);
+    Task<Item?> GetForEditAsync(string userId, int itemId, CancellationToken ct = default);
+    Task<Result<Item>> CreateAsync(string userId, int shopId, ProductInput input, CancellationToken ct = default);
+    Task<Result<Item>> UpdateAsync(string userId, int itemId, ProductInput input, CancellationToken ct = default);
+    Task<Result<Item>> SubmitForApprovalAsync(string userId, int itemId, CancellationToken ct = default);
+    Task<Result<Item>> DeactivateAsync(string userId, int itemId, CancellationToken ct = default);
+    Task<Result<Item>> ReactivateAsync(string userId, int itemId, CancellationToken ct = default);
+    Task<Result<Item>> DeleteAsync(string userId, int itemId, CancellationToken ct = default);
+    Task<Result<Item>> AddImageAsync(string userId, int itemId, Stream content, CancellationToken ct = default);
+    Task<Result<Item>> DeleteImageAsync(string userId, int imageId, CancellationToken ct = default);
+    Task<Result<Item>> SetPrimaryImageAsync(string userId, int itemId, int imageId, CancellationToken ct = default);
     /// <summary>One page of products waiting for approval, oldest first.</summary>
-    Task<CatalogPage> GetPendingApprovalAsync(string adminId, int page, int pageSize);
-    Task<Result<Item>> ApproveAsync(string adminId, int itemId);
-    Task<Result<Item>> RejectAsync(string adminId, int itemId, string reason);
+    Task<CatalogPage> GetPendingApprovalAsync(string adminId, int page, int pageSize, CancellationToken ct = default);
+    Task<Result<Item>> ApproveAsync(string adminId, int itemId, CancellationToken ct = default);
+    Task<Result<Item>> RejectAsync(string adminId, int itemId, string reason, CancellationToken ct = default);
 }
 
 /// <summary>
@@ -62,17 +63,18 @@ public sealed partial class ProductService : IProductService
 
     // ---- Create / update / delete ---------------------------------------
 
-    public async Task<Result<Item>> CreateAsync(string userId, int shopId, ProductInput input)
+    public async Task<Result<Item>> CreateAsync(
+        string userId, int shopId, ProductInput input, CancellationToken ct = default)
     {
         var user = await _currentUser.GetVerifiedAsync(userId);
         if (user is null)
             return Fail("You must be signed in.");
 
-        await using var db = await _dbFactory.CreateDbContextAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
         if (shopId <= 0 ||
-            !await db.Shops.AnyAsync(s => s.Id == shopId) ||
-            !await CanManageAsync(user, shopId))
+            !await db.Shops.AnyAsync(s => s.Id == shopId, ct) ||
+            !await CanManageAsync(user, shopId, ct))
         {
             _logger.LogWarning("Product create denied for user {UserId} in shop {ShopId}.", user.Id, shopId);
             return Fail("You cannot add products to that shop.");
@@ -81,7 +83,7 @@ public sealed partial class ProductService : IProductService
         Normalize(input);
         if (Validate(input) is { } error)
             return Fail(error);
-        if (await DuplicateAsync(db, shopId, 0, input) is { } duplicate)
+        if (await DuplicateAsync(db, shopId, 0, input, ct) is { } duplicate)
             return Fail(duplicate);
 
         // Every product, including admin-created ones, starts as a draft and goes
@@ -90,13 +92,14 @@ public sealed partial class ProductService : IProductService
         Apply(item, input);
         db.Items.Add(item);
 
-        return await TrySaveAsync(db, item, "Product created as a draft.", "create the product");
+        return await TrySaveAsync(db, item, "Product created as a draft.", "create the product", ct);
     }
 
-    public async Task<Result<Item>> UpdateAsync(string userId, int itemId, ProductInput input)
+    public async Task<Result<Item>> UpdateAsync(
+        string userId, int itemId, ProductInput input, CancellationToken ct = default)
     {
-        await using var db = await _dbFactory.CreateDbContextAsync();
-        var (item, denied) = await LoadAsync(db, userId, itemId, includeChildren: true);
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var (item, denied) = await LoadAsync(db, userId, itemId, includeChildren: true, ct: ct);
         if (item is null)
             return denied!;
 
@@ -106,11 +109,11 @@ public sealed partial class ProductService : IProductService
         Normalize(input);
         if (Validate(input) is { } error)
             return Fail(error);
-        if (await DuplicateAsync(db, item.ShopId, item.Id, input) is { } duplicate)
+        if (await DuplicateAsync(db, item.ShopId, item.Id, input, ct) is { } duplicate)
             return Fail(duplicate);
 
         // Variants dropped from the form but with order/sales history are kept inactive.
-        await PreserveVariantsWithHistoryAsync(db, item, input);
+        await PreserveVariantsWithHistoryAsync(db, item, input, ct);
 
         // Decided before Apply() so the comparison sees the old values.
         var review = await AdminAsync(userId) is null && NeedsReview(item, input);
@@ -129,7 +132,7 @@ public sealed partial class ProductService : IProductService
 
         return await TrySaveAsync(db, item,
             review ? "Product saved and sent for re-approval." : "Product saved.",
-            "save the product");
+            "save the product", ct);
     }
 
     // Price, stock, delivery data and specifications stay freely editable.
@@ -157,7 +160,8 @@ public sealed partial class ProductService : IProductService
     // Re-adds (as inactive) any existing variant that the input no longer
     // lists, when that variant has order or sales history, so Apply() keeps
     // it instead of deleting it.
-    private async Task PreserveVariantsWithHistoryAsync(ApplicationDbContext db, Item item, ProductInput input)
+    private async Task PreserveVariantsWithHistoryAsync(
+        ApplicationDbContext db, Item item, ProductInput input, CancellationToken ct)
     {
         var removed = item.Variants
             .Where(v => !input.Variants.Any(x => x.SKU.Equals(v.SKU, StringComparison.OrdinalIgnoreCase)))
@@ -174,7 +178,7 @@ public sealed partial class ProductService : IProductService
             .Union(db.Sales
                 .Where(s => s.VariantId != null && removedIds.Contains(s.VariantId!.Value))
                 .Select(s => s.VariantId!.Value))
-            .ToListAsync();
+            .ToListAsync(ct);
 
         if (idsWithHistory.Count == 0)
             return;
@@ -197,16 +201,16 @@ public sealed partial class ProductService : IProductService
         }
     }
 
-    public async Task<Result<Item>> DeleteAsync(string userId, int itemId)
+    public async Task<Result<Item>> DeleteAsync(string userId, int itemId, CancellationToken ct = default)
     {
-        await using var db = await _dbFactory.CreateDbContextAsync();
-        var (item, denied) = await LoadAsync(db, userId, itemId);
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var (item, denied) = await LoadAsync(db, userId, itemId, ct: ct);
         if (item is null)
             return denied!;
 
         // Orders and sales keep pointing at the product, so history is never lost.
-        if (await db.Orders.AnyAsync(o => o.ItemId == item.Id) ||
-            await db.Sales.AnyAsync(s => s.ItemId == item.Id))
+        if (await db.Orders.AnyAsync(o => o.ItemId == item.Id, ct) ||
+            await db.Sales.AnyAsync(s => s.ItemId == item.Id, ct))
         {
             if (item.Status == ProductStatus.Archived)
                 return new(true, "This product has order or sales history, so it stays archived.");
@@ -214,18 +218,19 @@ public sealed partial class ProductService : IProductService
             item.Status = ProductStatus.Archived;
             return await TrySaveAsync(db, item,
                 "This product has order or sales history, so it was archived instead of deleted.",
-                "archive the product");
+                "archive the product", ct);
         }
 
         var paths = await db.ProductImages
             .Where(i => i.ItemId == item.Id)
             .Select(i => new { i.FilePath, i.ThumbnailPath })
-            .ToListAsync();
+            .ToListAsync(ct);
 
         // One SaveChanges is one transaction: the product, its variants, attributes
         // and image rows go together (cascade), or not at all.
+        // Not cancellable: the database delete and the file cleanup below must not be split.
         db.Items.Remove(item);
-        var result = await TrySaveAsync(db, item, "Product deleted.", "delete the product");
+        var result = await TrySaveAsync(db, item, "Product deleted.", "delete the product", CancellationToken.None);
 
         // Files are removed only after the database change is committed.
         if (result.Ok)
@@ -241,14 +246,15 @@ public sealed partial class ProductService : IProductService
     private Task<ApplicationUser?> AdminAsync(string userId) =>
         _currentUser.GetVerifiedInRoleAsync(userId, AppRoles.Admin);
 
-    private async Task<bool> CanManageAsync(ApplicationUser user, int shopId) =>
+    private async Task<bool> CanManageAsync(ApplicationUser user, int shopId, CancellationToken ct) =>
         await _currentUser.IsInRoleAsync(user, AppRoles.Admin) ||
         (await _currentUser.IsInRoleAsync(user, AppRoles.Shopkeeper) &&
-         await _shopAccess.IsShopkeeperAssignedAsync(user.Id, shopId));
+         await _shopAccess.IsShopkeeperAssignedAsync(user.Id, shopId, ct));
 
     // Missing and foreign products give the same answer so IDs cannot be probed.
     private async Task<(Item? Item, Result<Item>? Denied)> LoadAsync(
-        ApplicationDbContext db, string userId, int itemId, bool includeChildren = false)
+        ApplicationDbContext db, string userId, int itemId, bool includeChildren = false,
+        CancellationToken ct = default)
     {
         var user = await _currentUser.GetVerifiedAsync(userId);
         if (user is null)
@@ -258,11 +264,11 @@ public sealed partial class ProductService : IProductService
         if (includeChildren)
             query = query.Include(i => i.Attributes).Include(i => i.Variants);
 
-        var item = itemId > 0 ? await query.FirstOrDefaultAsync(i => i.Id == itemId) : null;
+        var item = itemId > 0 ? await query.FirstOrDefaultAsync(i => i.Id == itemId, ct) : null;
         if (item is null)
             return (null, Fail("Product not found."));
 
-        if (!await CanManageAsync(user, item.ShopId))
+        if (!await CanManageAsync(user, item.ShopId, ct))
         {
             _logger.LogWarning("Product {ItemId} access denied for user {UserId}.", itemId, user.Id);
             return (null, Fail("Product not found."));
@@ -272,11 +278,11 @@ public sealed partial class ProductService : IProductService
     }
 
     private async Task<Result<Item>> TrySaveAsync(
-        ApplicationDbContext db, Item item, string ok, string action)
+        ApplicationDbContext db, Item item, string ok, string action, CancellationToken ct)
     {
         try
         {
-            await db.SaveChangesAsync();
+            await db.SaveChangesAsync(ct);
             _logger.LogInformation("Product {ItemId}: {Action} succeeded.", item.Id, action);
             return new(true, ok, item);
         }
@@ -288,11 +294,11 @@ public sealed partial class ProductService : IProductService
     }
 
     private async Task<string?> DuplicateAsync(
-        ApplicationDbContext db, int shopId, int exceptId, ProductInput p)
+        ApplicationDbContext db, int shopId, int exceptId, ProductInput p, CancellationToken ct)
     {
-        if (await db.Items.AnyAsync(i => i.ShopId == shopId && i.Id != exceptId && i.Name == p.Name))
+        if (await db.Items.AnyAsync(i => i.ShopId == shopId && i.Id != exceptId && i.Name == p.Name, ct))
             return "A product with this title already exists in the shop.";
-        if (await db.Items.AnyAsync(i => i.ShopId == shopId && i.Id != exceptId && i.SKU == p.SKU))
+        if (await db.Items.AnyAsync(i => i.ShopId == shopId && i.Id != exceptId && i.SKU == p.SKU, ct))
             return "This SKU is already used by another product in the shop.";
         return null;
     }

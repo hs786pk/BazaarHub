@@ -13,14 +13,14 @@ public sealed partial class ProductService
     // Customer storefront: approved, active products only. Filtering and paging
     // run in the database, so only one page of rows is ever loaded.
     public async Task<CatalogPage> GetCatalogPageAsync(
-        string userId, string? search, string? category, int page, int pageSize)
+        string userId, string? search, string? category, int page, int pageSize, CancellationToken ct = default)
     {
         if (!await CanBrowseCatalogAsync(userId))
             return new(new(), 0, 1);
 
-        await using var db = await _dbFactory.CreateDbContextAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var query = CatalogQuery(db, search, category);
-        var total = await query.CountAsync();
+        var total = await query.CountAsync(ct);
 
         pageSize = Math.Clamp(pageSize, 1, MaxCatalogPageSize);
         var lastPage = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
@@ -35,24 +35,24 @@ public sealed partial class ProductService
             .ThenBy(i => i.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
-            .ToListAsync();
+            .ToListAsync(ct);
 
         return new(items, total, page);
     }
 
-    public async Task<List<string>> GetCatalogCategoriesAsync(string userId)
+    public async Task<List<string>> GetCatalogCategoriesAsync(string userId, CancellationToken ct = default)
     {
         if (!await CanBrowseCatalogAsync(userId))
             return new();
 
-        await using var db = await _dbFactory.CreateDbContextAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
         var raw = await db.Items
             .AsNoTracking()
             .Where(i => i.Status == ProductStatus.Active)
             .Select(i => i.Category)
             .Distinct()
-            .ToListAsync();
+            .ToListAsync(ct);
 
         return raw
             .Select(CategoryRules.OrDefault)
@@ -61,19 +61,19 @@ public sealed partial class ProductService
             .ToList();
     }
 
-    public async Task<List<string>> GetCategorySuggestionsAsync(string adminId)
+    public async Task<List<string>> GetCategorySuggestionsAsync(string adminId, CancellationToken ct = default)
     {
         if (await AdminAsync(adminId) is null)
             return new();
 
-        await using var db = await _dbFactory.CreateDbContextAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
         var raw = await db.Items
             .AsNoTracking()
             .Where(i => i.Category != null && i.Category != "")
             .Select(i => i.Category!)
             .Distinct()
-            .ToListAsync();
+            .ToListAsync(ct);
 
         return raw
             .Select(c => CategoryRules.Normalize(c))
@@ -114,22 +114,23 @@ public sealed partial class ProductService
         return query;
     }
 
-    public async Task<CatalogPage> GetMyProductsAsync(string userId, int page, int pageSize)
+    public async Task<CatalogPage> GetMyProductsAsync(
+        string userId, int page, int pageSize, CancellationToken ct = default)
     {
         var user = await _currentUser.GetVerifiedInRoleAsync(userId, AppRoles.Shopkeeper);
         if (user is null)
             return new(new(), 0, 1);
 
-        var shopIds = await _shopAccess.GetAssignedShopIdsAsync(user.Id);
+        var shopIds = await _shopAccess.GetAssignedShopIdsAsync(user.Id, ct);
         if (shopIds.Count == 0)
             return new(new(), 0, 1);
 
-        await using var db = await _dbFactory.CreateDbContextAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
         var query = db.Items
             .AsNoTracking()
             .Where(i => shopIds.Contains(i.ShopId));
-        var total = await query.CountAsync();
+        var total = await query.CountAsync(ct);
 
         pageSize = Math.Clamp(pageSize, 1, MaxCatalogPageSize);
         var lastPage = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
@@ -142,34 +143,34 @@ public sealed partial class ProductService
             .ThenByDescending(i => i.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
-            .ToListAsync();
+            .ToListAsync(ct);
 
         return new(items, total, page);
     }
 
     // Administrator view of one shop's catalogue (all statuses).
-    public async Task<List<Item>> GetShopProductsAsync(string adminId, int shopId)
+    public async Task<List<Item>> GetShopProductsAsync(string adminId, int shopId, CancellationToken ct = default)
     {
         if (shopId <= 0 || await AdminAsync(adminId) is null)
             return new();
 
-        await using var db = await _dbFactory.CreateDbContextAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
         return await db.Items
             .AsNoTracking()
             .Where(i => i.ShopId == shopId)
             .OrderBy(i => i.Name)
             .Take(ValidationLimits.MaxShopProducts)
-            .ToListAsync();
+            .ToListAsync(ct);
     }
 
-    public async Task<Item?> GetForEditAsync(string userId, int itemId)
+    public async Task<Item?> GetForEditAsync(string userId, int itemId, CancellationToken ct = default)
     {
         var user = await _currentUser.GetVerifiedAsync(userId);
         if (user is null)
             return null;
 
-        await using var db = await _dbFactory.CreateDbContextAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
         // Untracked copy: edits in the UI never are ever saved.
         var item = await db.Items
@@ -177,22 +178,23 @@ public sealed partial class ProductService
             .Include(i => i.Attributes)
             .Include(i => i.Variants)
             .Include(i => i.Images)
-            .FirstOrDefaultAsync(i => i.Id == itemId);
+            .FirstOrDefaultAsync(i => i.Id == itemId, ct);
 
-        return item is not null && await CanManageAsync(user, item.ShopId) ? item : null;
+        return item is not null && await CanManageAsync(user, item.ShopId, ct) ? item : null;
     }
 
-    public async Task<CatalogPage> GetPendingApprovalAsync(string adminId, int page, int pageSize)
+    public async Task<CatalogPage> GetPendingApprovalAsync(
+        string adminId, int page, int pageSize, CancellationToken ct = default)
     {
         if (await AdminAsync(adminId) is null)
             return new(new(), 0, 1);
 
-        await using var db = await _dbFactory.CreateDbContextAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
         var query = db.Items
             .AsNoTracking()
             .Where(i => i.Status == ProductStatus.PendingApproval);
-        var total = await query.CountAsync();
+        var total = await query.CountAsync(ct);
 
         pageSize = Math.Clamp(pageSize, 1, MaxCatalogPageSize);
         var lastPage = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
@@ -205,7 +207,7 @@ public sealed partial class ProductService
             .ThenBy(i => i.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
-            .ToListAsync();
+            .ToListAsync(ct);
 
         return new(items, total, page);
     }
