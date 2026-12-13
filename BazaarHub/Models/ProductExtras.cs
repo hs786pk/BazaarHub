@@ -102,5 +102,5 @@ public class ProductImage
 
     public bool IsPrimary { get; set; }
     public int SortOrder { get; set; }
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime CreatedAt { get; set; }   // set by ApplicationDbContext
 }

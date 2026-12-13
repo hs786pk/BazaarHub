@@ -35,10 +35,6 @@ public interface IProductService
 /// </summary>
 public sealed partial class ProductService : IProductService
 {
-    private const int FullDescriptionMaxLength = 5000;
-    private const int MaxAttributes = 50;
-    private const int MaxVariants = 100;
-
     private readonly IDbContextFactory<ApplicationDbContext> _dbFactory;
     private readonly ICurrentUserService _currentUser;
     private readonly IShopAccessService _shopAccess;
@@ -351,8 +347,8 @@ public sealed partial class ProductService : IProductService
             return $"Brand cannot exceed {ValidationLimits.BrandMaxLength} characters.";
         if (p.ShortDescription is { Length: > ValidationLimits.ShortDescriptionMaxLength })
             return $"Short description cannot exceed {ValidationLimits.ShortDescriptionMaxLength} characters.";
-        if (p.FullDescription is { Length: > FullDescriptionMaxLength })
-            return $"Full description cannot exceed {FullDescriptionMaxLength} characters.";
+        if (p.FullDescription is { Length: > ValidationLimits.FullDescriptionMaxLength })
+            return $"Full description cannot exceed {ValidationLimits.FullDescriptionMaxLength} characters.";
         if (p.Category is { Length: > ValidationLimits.CategoryMaxLength } ||
             p.Subcategory is { Length: > ValidationLimits.CategoryMaxLength })
             return $"Category and subcategory cannot exceed {ValidationLimits.CategoryMaxLength} characters.";
@@ -367,8 +363,8 @@ public sealed partial class ProductService : IProductService
         if (BadDimension(p.LengthCm) || BadDimension(p.WidthCm) || BadDimension(p.HeightCm))
             return $"Dimensions must be between 0 and {ProductLimits.MaxDimensionCm:N0} cm with at most 2 decimal places.";
 
-        if (p.Attributes.Count > MaxAttributes)
-            return $"A product can have at most {MaxAttributes} specifications.";
+        if (p.Attributes.Count > ValidationLimits.MaxProductAttributes)
+            return $"A product can have at most {ValidationLimits.MaxProductAttributes} specifications.";
         foreach (var a in p.Attributes)
         {
             if (a.Name.Length == 0 || a.Value.Length == 0)
@@ -380,8 +376,8 @@ public sealed partial class ProductService : IProductService
         if (p.Attributes.GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1))
             return "Specification names must be unique.";
 
-        if (p.Variants.Count > MaxVariants)
-            return $"A product can have at most {MaxVariants} variants.";
+        if (p.Variants.Count > ValidationLimits.MaxProductVariants)
+            return $"A product can have at most {ValidationLimits.MaxProductVariants} variants.";
         foreach (var v in p.Variants)
         {
             if (v.SKU.Length == 0 || v.SKU.Length > ValidationLimits.SkuMaxLength)

@@ -64,8 +64,8 @@ namespace BazaarHub.Models
         [Range(0, (double)ProductLimits.MaxDimensionCm)]
         public decimal? HeightCm { get; set; }
 
-        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
-        public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+        public DateTime CreatedAt { get; set; }   // set by ApplicationDbContext
+        public DateTime UpdatedAt { get; set; }   // set by ApplicationDbContext
 
         public List<ProductAttribute> Attributes { get; set; } = new();
         public List<ProductVariant> Variants { get; set; } = new();

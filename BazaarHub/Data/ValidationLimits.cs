@@ -12,6 +12,9 @@ public static class ValidationLimits
     public const int SkuMaxLength = 64;
     public const int BrandMaxLength = 100;
     public const int ShortDescriptionMaxLength = 300;
+    public const int FullDescriptionMaxLength = 5000;
+    public const int MaxProductAttributes = 50;
+    public const int MaxProductVariants = 100;
     public const int ShopNameMaxLength = 100;
     public const int ShopLocationMaxLength = 200;
 
