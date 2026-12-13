@@ -24,7 +24,7 @@ public interface ISaleService
 }
 
 public sealed class SaleService(
-    ApplicationDbContext db,
+    IDbContextFactory<ApplicationDbContext> dbFactory,
     ICurrentUserService currentUser,
     IShopAccessService shopAccess,
     IInventoryService inventory,
@@ -39,7 +39,6 @@ public sealed class SaleService(
         }
         catch (Exception ex) when (ex is DbUpdateException or DbException)
         {
-            db.ChangeTracker.Clear();
             logger.LogError(ex, "Sale failed for shop {ShopId}, item {ItemId}.", shopId, itemId);
             return new(false, "The sale could not be recorded. Please try again.");
         }
@@ -56,9 +55,12 @@ public sealed class SaleService(
 
         var shopIds = await shopAccess.GetAssignedShopIdsAsync(user.Id);
 
-        return shopIds.Count == 0
-            ? new()
-            : await db.Shops
+        if (shopIds.Count == 0)
+            return new();
+
+        await using var db = await dbFactory.CreateDbContextAsync();
+
+        return await db.Shops
                 .AsNoTracking()
                 .Where(s => shopIds.Contains(s.Id))
                 .OrderBy(s => s.Name)
@@ -70,6 +72,8 @@ public sealed class SaleService(
         var user = await GetShopkeeperAsync();
         if (user is null || !await shopAccess.IsShopkeeperAssignedAsync(user.Id, shopId))
             return new();
+
+        await using var db = await dbFactory.CreateDbContextAsync();
 
         return await db.Items
             .AsNoTracking()
@@ -83,6 +87,8 @@ public sealed class SaleService(
         var user = await GetShopkeeperAsync();
         if (user is null || !await shopAccess.IsShopkeeperAssignedAsync(user.Id, shopId))
             return new();
+
+        await using var db = await dbFactory.CreateDbContextAsync();
 
         return await db.ProductVariants
             .AsNoTracking()
@@ -99,6 +105,8 @@ public sealed class SaleService(
 
         try
         {
+            await using var db = await dbFactory.CreateDbContextAsync();
+
             return await db.Sales
                 .AsNoTracking()
                 .Where(s => s.ShopkeeperId == user.Id)
@@ -133,6 +141,7 @@ public sealed class SaleService(
         if (quantity > ValidationLimits.MaxQuantityPerTransaction)
             return new(false, $"Quantity cannot exceed {ValidationLimits.MaxQuantityPerTransaction:N0} units.");
 
+        await using var db = await dbFactory.CreateDbContextAsync();
         await using var tx = await db.Database.BeginTransactionAsync();
 
         var item = await db.Items
@@ -164,9 +173,9 @@ public sealed class SaleService(
         if (priceCheck == PriceCheck.TotalOverflow)
             return new(false, "The sale total is too large.");
 
-        if (!await inventory.TryTakeAsync(item.Id, item.ShopId, variant?.Id, quantity))
+        if (!await inventory.TryTakeAsync(db, item.Id, item.ShopId, variant?.Id, quantity))
         {
-            var left = await inventory.GetStockAsync(item.Id, item.ShopId, variant?.Id);
+            var left = await inventory.GetStockAsync(db, item.Id, item.ShopId, variant?.Id);
 
             return new(false, left is null
                 ? "The selected item no longer exists."

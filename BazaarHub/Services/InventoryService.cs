@@ -5,26 +5,29 @@ using Microsoft.EntityFrameworkCore;
 namespace BazaarHub.Services;
 
 /// <summary>
-/// Atomic stock changes shared by orders and sales. Uses the caller's scoped
+/// Atomic stock changes shared by orders and sales. The caller passes its
 /// DbContext, so every call joins the caller's open transaction.
 /// </summary>
 public interface IInventoryService
 {
     /// <summary>Deducts stock only if enough remains. Returns false otherwise.</summary>
-    Task<bool> TryTakeAsync(int itemId, int shopId, int? variantId, int quantity,
+    Task<bool> TryTakeAsync(
+        ApplicationDbContext db, int itemId, int shopId, int? variantId, int quantity,
         bool requireActiveProduct = false);
 
     /// <summary>Adds stock back, guarding against int overflow.</summary>
-    Task<bool> RestoreAsync(int itemId, int shopId, int? variantId, int quantity);
+    Task<bool> RestoreAsync(
+        ApplicationDbContext db, int itemId, int shopId, int? variantId, int quantity);
 
     /// <summary>Current stock, or null if the item/variant no longer exists.</summary>
-    Task<int?> GetStockAsync(int itemId, int shopId, int? variantId);
+    Task<int?> GetStockAsync(
+        ApplicationDbContext db, int itemId, int shopId, int? variantId);
 }
 
-public sealed class InventoryService(ApplicationDbContext db) : IInventoryService
+public sealed class InventoryService : IInventoryService
 {
     public async Task<bool> TryTakeAsync(
-        int itemId, int shopId, int? variantId, int quantity, bool requireActiveProduct = false)
+        ApplicationDbContext db, int itemId, int shopId, int? variantId, int quantity, bool requireActiveProduct = false)
     {
         var rows = variantId is { } vid
             ? await db.ProductVariants
@@ -46,7 +49,8 @@ public sealed class InventoryService(ApplicationDbContext db) : IInventoryServic
         return rows > 0;
     }
 
-    public async Task<bool> RestoreAsync(int itemId, int shopId, int? variantId, int quantity)
+    public async Task<bool> RestoreAsync(
+        ApplicationDbContext db, int itemId, int shopId, int? variantId, int quantity)
     {
         var rows = variantId is { } vid
             ? await db.ProductVariants
@@ -65,7 +69,8 @@ public sealed class InventoryService(ApplicationDbContext db) : IInventoryServic
         return rows > 0;
     }
 
-    public Task<int?> GetStockAsync(int itemId, int shopId, int? variantId) =>
+    public Task<int?> GetStockAsync(
+        ApplicationDbContext db, int itemId, int shopId, int? variantId) =>
         variantId is { } vid
             ? db.ProductVariants.AsNoTracking()
                 .Where(v => v.Id == vid && v.ItemId == itemId)

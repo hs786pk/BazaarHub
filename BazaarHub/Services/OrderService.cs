@@ -17,7 +17,7 @@ public interface IOrderService
 
 public class OrderService : IOrderService
 {
-    private readonly ApplicationDbContext _db;
+    private readonly IDbContextFactory<ApplicationDbContext> _dbFactory;
     private readonly ICurrentUserService _currentUser;
     private readonly IShopAccessService _shopAccess;
     private readonly IInventoryService _inventory;
@@ -25,14 +25,14 @@ public class OrderService : IOrderService
     private readonly ILogger<OrderService> _logger;
 
     public OrderService(
-        ApplicationDbContext db,
+        IDbContextFactory<ApplicationDbContext> dbFactory,
         ICurrentUserService currentUser,
         IShopAccessService shopAccess,
         IInventoryService inventory,
         TimeProvider time,
         ILogger<OrderService> logger)
     {
-        _db = db;
+        _dbFactory = dbFactory;
         _currentUser = currentUser;
         _shopAccess = shopAccess;
         _inventory = inventory;
@@ -59,7 +59,6 @@ public class OrderService : IOrderService
         }
         catch (Exception ex) when (ex is DbUpdateException or DbException)
         {
-            _db.ChangeTracker.Clear();
             _logger.LogError(ex,
                 "Order placement failed for customer {CustomerId}, item {ItemId}.",
                 customerId, itemId);
@@ -86,9 +85,10 @@ public class OrderService : IOrderService
         if (quantity > ValidationLimits.MaxQuantityPerTransaction)
             return new(false, "Requested quantity exceeds the allowed limit.");
 
-        await using var tx = await _db.Database.BeginTransactionAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        await using var tx = await db.Database.BeginTransactionAsync();
 
-        var item = await _db.Items
+        var item = await db.Items
             .AsNoTracking()
             .FirstOrDefaultAsync(i => i.Id == itemId);
 
@@ -104,7 +104,7 @@ public class OrderService : IOrderService
         ProductVariant? variant = null;
         if (variantId is not null)
         {
-            variant = await _db.ProductVariants
+            variant = await db.ProductVariants
                 .AsNoTracking()
                 .FirstOrDefaultAsync(v =>
                     v.Id == variantId && v.ItemId == itemId && v.IsActive);
@@ -112,7 +112,7 @@ public class OrderService : IOrderService
             if (variant is null)
                 return new(false, "That option is not available.");
         }
-        else if (await _db.ProductVariants.AnyAsync(v => v.ItemId == itemId && v.IsActive))
+        else if (await db.ProductVariants.AnyAsync(v => v.ItemId == itemId && v.IsActive))
         {
             return new(false, "Please choose an option.");
         }
@@ -126,9 +126,9 @@ public class OrderService : IOrderService
             return new(false, "The order total is invalid.");
 
         if (!await _inventory.TryTakeAsync(
-                itemId, item.ShopId, variant?.Id, quantity, requireActiveProduct: true))
+                db, itemId, item.ShopId, variant?.Id, quantity, requireActiveProduct: true))
         {
-            var left = await _inventory.GetStockAsync(itemId, item.ShopId, variant?.Id);
+            var left = await _inventory.GetStockAsync(db, itemId, item.ShopId, variant?.Id);
 
             return new(false, left.HasValue
                 ? left.Value <= 0
@@ -154,9 +154,9 @@ public class OrderService : IOrderService
             Status = OrderStatus.Placed
         };
 
-        _db.Orders.Add(order);
+        db.Orders.Add(order);
 
-        _db.CustomerInterests.Add(new CustomerInterest
+        db.CustomerInterests.Add(new CustomerInterest
         {
             UserId = currentUser.Id,
             ItemId = item.Id,
@@ -165,7 +165,7 @@ public class OrderService : IOrderService
             CreatedAt = now
         });
 
-        await _db.SaveChangesAsync();
+        await db.SaveChangesAsync();
         await tx.CommitAsync();
 
         return new(
@@ -180,7 +180,9 @@ public class OrderService : IOrderService
         if (currentUser is null)
             return new();
 
-        return await _db.Orders
+        await using var db = await _dbFactory.CreateDbContextAsync();
+
+        return await db.Orders
             .AsNoTracking()
             .Where(o => o.CustomerId == currentUser.Id)
             .Include(o => o.Item)
@@ -201,7 +203,9 @@ public class OrderService : IOrderService
         if (shopIds.Count == 0)
             return new();
 
-        return await _db.Orders
+        await using var db = await _dbFactory.CreateDbContextAsync();
+
+        return await db.Orders
             .AsNoTracking()
             .Where(o => shopIds.Contains(o.ShopId))
             .Include(o => o.Item)
@@ -240,7 +244,6 @@ public class OrderService : IOrderService
         }
         catch (Exception ex) when (ex is DbUpdateException or DbException)
         {
-            _db.ChangeTracker.Clear();
             _logger.LogError(ex,
                 "Order {OrderId} status change to {Status} failed.",
                 orderId, next);
@@ -275,9 +278,10 @@ public class OrderService : IOrderService
             return new(false, "Invalid authorization request.");
         }
 
-        await using var tx = await _db.Database.BeginTransactionAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        await using var tx = await db.Database.BeginTransactionAsync();
 
-        var order = await _db.Orders
+        var order = await db.Orders
             .AsNoTracking()
             .FirstOrDefaultAsync(o => o.Id == orderId);
 
@@ -315,7 +319,7 @@ public class OrderService : IOrderService
         if (order.Status != OrderStatus.Placed)
             return new(false, $"This order is already {order.Status}.");
 
-        var updated = await _db.Orders
+        var updated = await db.Orders
             .Where(o => o.Id == orderId && o.Status == OrderStatus.Placed)
             .ExecuteUpdateAsync(s => s.SetProperty(o => o.Status, next));
 
@@ -324,7 +328,7 @@ public class OrderService : IOrderService
 
         if (next == OrderStatus.Cancelled)
         {
-            if (!await _inventory.RestoreAsync(order.ItemId, order.ShopId, order.VariantId, order.Quantity))
+            if (!await _inventory.RestoreAsync(db, order.ItemId, order.ShopId, order.VariantId, order.Quantity))
             {
                 return new(false, "Unable to restore product stock. The order was not cancelled.");
             }

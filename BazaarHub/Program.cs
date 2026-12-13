@@ -40,8 +40,11 @@ var connectionString = builder.Configuration
     ?? throw new InvalidOperationException(
         "Connection string 'DefaultConnection' not found.");
 
-builder.Services.AddDbContext<ApplicationDbContext>(options =>
-    options.UseSqlServer(connectionString));
+// The factory gives services a short-lived context per operation. It also registers
+// ApplicationDbContext as scoped, for Identity and services not yet migrated.
+builder.Services.AddDbContextFactory<ApplicationDbContext>(
+    options => options.UseSqlServer(connectionString),
+    ServiceLifetime.Scoped);
 
 if (builder.Environment.IsDevelopment())
 {

@@ -32,20 +32,20 @@ public class RecommendationService : IRecommendationService
         _ => 1.0
     };
 
-    private readonly ApplicationDbContext _db;
+    private readonly IDbContextFactory<ApplicationDbContext> _dbFactory;
     private readonly ICurrentUserService _currentUser;
     private readonly TimeProvider _time;
     private readonly IMemoryCache _cache;
     private readonly ILogger<RecommendationService> _logger;
 
     public RecommendationService(
-        ApplicationDbContext db,
+        IDbContextFactory<ApplicationDbContext> dbFactory,
         ICurrentUserService currentUser,
         TimeProvider time,
         IMemoryCache cache,
         ILogger<RecommendationService> logger)
     {
-        _db = db;
+        _dbFactory = dbFactory;
         _currentUser = currentUser;
         _time = time;
         _cache = cache;
@@ -53,12 +53,12 @@ public class RecommendationService : IRecommendationService
     }
 
     // Aggregated in the database and cached, so it is not recomputed on every click.
-    private async Task<PopularitySnapshot> GetPopularityAsync() =>
+    private async Task<PopularitySnapshot> GetPopularityAsync(ApplicationDbContext db) =>
         (await _cache.GetOrCreateAsync(PopularityCacheKey, async entry =>
         {
             entry.AbsoluteExpirationRelativeToNow = PopularityCacheDuration;
 
-            var scores = await _db.CustomerInterests
+            var scores = await db.CustomerInterests
                 .AsNoTracking()
                 .GroupBy(i => i.ItemId)
                 .Select(g => new
@@ -87,7 +87,9 @@ public class RecommendationService : IRecommendationService
 
         try
         {
-            var item = await _db.Items
+            await using var db = await _dbFactory.CreateDbContextAsync();
+
+            var item = await db.Items
                 .AsNoTracking()
                 .FirstOrDefaultAsync(i => i.Id == itemId && i.Status == ProductStatus.Active);
             if (item is null)
@@ -96,12 +98,12 @@ public class RecommendationService : IRecommendationService
             // Ignore repeats of the same action within 5 minutes.
             var now = _time.GetUtcNow().UtcDateTime;
             var since = now.AddMinutes(-5);
-            if (await _db.CustomerInterests.AnyAsync(i =>
+            if (await db.CustomerInterests.AnyAsync(i =>
                     i.UserId == userId && i.ItemId == itemId &&
                     i.Type == type && i.CreatedAt > since))
                 return;
 
-            _db.CustomerInterests.Add(new CustomerInterest
+            db.CustomerInterests.Add(new CustomerInterest
             {
                 UserId = userId,
                 ItemId = itemId,
@@ -110,11 +112,10 @@ public class RecommendationService : IRecommendationService
                 CreatedAt = now
             });
 
-            await _db.SaveChangesAsync();
+            await db.SaveChangesAsync();
         }
         catch (Exception ex) when (ex is DbUpdateException or System.Data.Common.DbException)
         {
-            _db.ChangeTracker.Clear();
             _logger.LogError(
                 ex,
                 "Failed to record interest for user {UserId}, item {ItemId}, type {Type}.",
@@ -133,7 +134,9 @@ public class RecommendationService : IRecommendationService
 
         var now = _time.GetUtcNow().UtcDateTime;
 
-        var history = await _db.CustomerInterests
+        await using var db = await _dbFactory.CreateDbContextAsync();
+
+        var history = await db.CustomerInterests
             .AsNoTracking()
             .Where(i => i.UserId == userId)
             .OrderByDescending(i => i.CreatedAt)
@@ -158,11 +161,11 @@ public class RecommendationService : IRecommendationService
             ? affinity.Values.Max()
             : 0;
 
-        var snapshot = await GetPopularityAsync();
+        var snapshot = await GetPopularityAsync(db);
         var popularity = snapshot.Scores;
         var maxPop = snapshot.Max;
 
-        var items = await _db.Items
+        var items = await db.Items
             .AsNoTracking()
             .Where(i => i.Status == ProductStatus.Active)
             .Include(i => i.Images.Where(p => p.IsPrimary))

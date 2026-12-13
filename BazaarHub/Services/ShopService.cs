@@ -18,7 +18,7 @@ public interface IShopService
 /// for these actions.
 /// </summary>
 public sealed class ShopService(
-    ApplicationDbContext db,
+    IDbContextFactory<ApplicationDbContext> dbFactory,
     ICurrentUserService currentUser,
     ILogger<ShopService> logger) : IShopService
 {
@@ -26,6 +26,8 @@ public sealed class ShopService(
     {
         if (await AdminAsync(adminId) is null)
             return new();
+
+        await using var db = await dbFactory.CreateDbContextAsync();
 
         return await db.Shops
             .AsNoTracking()
@@ -51,6 +53,8 @@ public sealed class ShopService(
         if (location.Length > ValidationLimits.ShopLocationMaxLength)
             return new(false, $"Location cannot exceed {ValidationLimits.ShopLocationMaxLength} characters.");
 
+        await using var db = await dbFactory.CreateDbContextAsync();
+
         if (await db.Shops.AnyAsync(s => s.Name == name && s.Location == location))
             return new(false, "A shop with this name and location already exists.");
 
@@ -63,7 +67,6 @@ public sealed class ShopService(
         }
         catch (DbUpdateException ex)
         {
-            db.ChangeTracker.Clear();
             logger.LogError(ex, "Admin {AdminId} failed to create a shop.", admin.Id);
             return new(false, "Unable to add the shop. Please try again.");
         }
@@ -80,6 +83,8 @@ public sealed class ShopService(
 
         if (shopId <= 0)
             return new(false, "Invalid shop selection.");
+
+        await using var db = await dbFactory.CreateDbContextAsync();
 
         var existing = await db.Shops.FirstOrDefaultAsync(s => s.Id == shopId);
         if (existing is null)
@@ -102,7 +107,6 @@ public sealed class ShopService(
         }
         catch (DbUpdateException ex)
         {
-            db.ChangeTracker.Clear();
             logger.LogError(ex, "Admin {AdminId} failed to delete shop {ShopId}.", admin.Id, existing.Id);
             return new(false, $"Unable to delete '{existing.Name}'. Please try again.");
         }
