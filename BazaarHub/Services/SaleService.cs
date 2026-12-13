@@ -14,19 +14,20 @@ public sealed record SalesPage(List<Sale> Items, int Total, int Page, long Items
 public interface ISaleService
 {
     /// <summary>Records a counter sale for the signed-in shopkeeper.</summary>
-    Task<Result<Sale>> RecordAsync(int shopId, int itemId, int? variantId, int quantity);
+    Task<Result<Sale>> RecordAsync(
+        int shopId, int itemId, int? variantId, int quantity, CancellationToken ct = default);
 
     /// <summary>Shops the signed-in shopkeeper is assigned to.</summary>
-    Task<List<Shop>> GetMyShopsAsync();
+    Task<List<Shop>> GetMyShopsAsync(CancellationToken ct = default);
 
     /// <summary>Items of an assigned shop. Empty if the caller is not assigned.</summary>
-    Task<List<Item>> GetShopItemsAsync(int shopId);
+    Task<List<Item>> GetShopItemsAsync(int shopId, CancellationToken ct = default);
 
     /// <summary>Active variants of an item in an assigned shop.</summary>
-    Task<List<ProductVariant>> GetActiveVariantsAsync(int shopId, int itemId);
+    Task<List<ProductVariant>> GetActiveVariantsAsync(int shopId, int itemId, CancellationToken ct = default);
 
     /// <summary>The signed-in shopkeeper's sales, newest first. Null if loading failed.</summary>
-    Task<SalesPage?> GetHistoryAsync(int page, int pageSize);
+    Task<SalesPage?> GetHistoryAsync(int page, int pageSize, CancellationToken ct = default);
 }
 
 public sealed class SaleService(
@@ -39,11 +40,12 @@ public sealed class SaleService(
 {
     private const int MaxPageSize = 100;
 
-    public async Task<Result<Sale>> RecordAsync(int shopId, int itemId, int? variantId, int quantity)
+    public async Task<Result<Sale>> RecordAsync(
+        int shopId, int itemId, int? variantId, int quantity, CancellationToken ct = default)
     {
         try
         {
-            return await RecordCoreAsync(shopId, itemId, variantId, quantity);
+            return await RecordCoreAsync(shopId, itemId, variantId, quantity, ct);
         }
         catch (Exception ex) when (ex is DbUpdateException or DbException)
         {
@@ -55,7 +57,7 @@ public sealed class SaleService(
     private Task<ApplicationUser?> GetShopkeeperAsync() =>
         currentUser.GetCurrentInRoleAsync(AppRoles.Shopkeeper);
 
-    public async Task<List<Shop>> GetMyShopsAsync()
+    public async Task<List<Shop>> GetMyShopsAsync(CancellationToken ct = default)
     {
         var user = await GetShopkeeperAsync();
         if (user is null)
@@ -66,46 +68,47 @@ public sealed class SaleService(
         if (shopIds.Count == 0)
             return new();
 
-        await using var db = await dbFactory.CreateDbContextAsync();
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
 
         return await db.Shops
-                .AsNoTracking()
-                .Where(s => shopIds.Contains(s.Id))
-                .OrderBy(s => s.Name)
-                .ToListAsync();
+            .AsNoTracking()
+            .Where(s => shopIds.Contains(s.Id))
+            .OrderBy(s => s.Name)
+            .ToListAsync(ct);
     }
 
-    public async Task<List<Item>> GetShopItemsAsync(int shopId)
+    public async Task<List<Item>> GetShopItemsAsync(int shopId, CancellationToken ct = default)
     {
         var user = await GetShopkeeperAsync();
         if (user is null || !await shopAccess.IsShopkeeperAssignedAsync(user.Id, shopId))
             return new();
 
-        await using var db = await dbFactory.CreateDbContextAsync();
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
 
         return await db.Items
             .AsNoTracking()
             .Where(i => i.ShopId == shopId)
             .OrderBy(i => i.Name)
-            .ToListAsync();
+            .ToListAsync(ct);
     }
 
-    public async Task<List<ProductVariant>> GetActiveVariantsAsync(int shopId, int itemId)
+    public async Task<List<ProductVariant>> GetActiveVariantsAsync(
+        int shopId, int itemId, CancellationToken ct = default)
     {
         var user = await GetShopkeeperAsync();
         if (user is null || !await shopAccess.IsShopkeeperAssignedAsync(user.Id, shopId))
             return new();
 
-        await using var db = await dbFactory.CreateDbContextAsync();
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
 
         return await db.ProductVariants
             .AsNoTracking()
             .Where(v => v.ItemId == itemId && v.Item.ShopId == shopId && v.IsActive)
             .OrderBy(v => v.SKU)
-            .ToListAsync();
+            .ToListAsync(ct);
     }
 
-    public async Task<SalesPage?> GetHistoryAsync(int page, int pageSize)
+    public async Task<SalesPage?> GetHistoryAsync(int page, int pageSize, CancellationToken ct = default)
     {
         var user = await GetShopkeeperAsync();
         if (user is null)
@@ -113,15 +116,15 @@ public sealed class SaleService(
 
         try
         {
-            await using var db = await dbFactory.CreateDbContextAsync();
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
 
             var query = db.Sales
                 .AsNoTracking()
                 .Where(s => s.ShopkeeperId == user.Id);
 
-            var total = await query.CountAsync();
-            var itemsSold = await query.SumAsync(s => (long)s.QuantitySold);
-            var revenue = await query.SumAsync(s => s.TotalPrice);
+            var total = await query.CountAsync(ct);
+            var itemsSold = await query.SumAsync(s => (long)s.QuantitySold, ct);
+            var revenue = await query.SumAsync(s => s.TotalPrice, ct);
 
             pageSize = Math.Clamp(pageSize, 1, MaxPageSize);
             var lastPage = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
@@ -134,7 +137,7 @@ public sealed class SaleService(
                 .ThenByDescending(s => s.Id)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
-                .ToListAsync();
+                .ToListAsync(ct);
 
             return new(sales, total, page, itemsSold, revenue);
         }
@@ -145,7 +148,8 @@ public sealed class SaleService(
         }
     }
 
-    private async Task<Result<Sale>> RecordCoreAsync(int shopId, int itemId, int? variantId, int quantity)
+    private async Task<Result<Sale>> RecordCoreAsync(
+        int shopId, int itemId, int? variantId, int quantity, CancellationToken ct)
     {
         var user = await GetShopkeeperAsync();
         if (user is null)
@@ -163,25 +167,25 @@ public sealed class SaleService(
         if (quantity > ValidationLimits.MaxQuantityPerTransaction)
             return new(false, $"Quantity cannot exceed {ValidationLimits.MaxQuantityPerTransaction:N0} units.");
 
-        await using var db = await dbFactory.CreateDbContextAsync();
-        await using var tx = await db.Database.BeginTransactionAsync();
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
 
         var item = await db.Items
             .AsNoTracking()
-            .FirstOrDefaultAsync(i => i.Id == itemId && i.ShopId == shopId);
+            .FirstOrDefaultAsync(i => i.Id == itemId && i.ShopId == shopId, ct);
 
         if (item is null)
             return new(false, "The selected item does not belong to this shop.");
 
         ProductVariant? variant = null;
-        if (await db.ProductVariants.AnyAsync(v => v.ItemId == itemId && v.IsActive))
+        if (await db.ProductVariants.AnyAsync(v => v.ItemId == itemId && v.IsActive, ct))
         {
             if (variantId is null or <= 0)
                 return new(false, "Please select an option.");
 
             variant = await db.ProductVariants
                 .AsNoTracking()
-                .FirstOrDefaultAsync(v => v.Id == variantId && v.ItemId == itemId && v.IsActive);
+                .FirstOrDefaultAsync(v => v.Id == variantId && v.ItemId == itemId && v.IsActive, ct);
 
             if (variant is null)
                 return new(false, "That option is not available.");
@@ -195,9 +199,9 @@ public sealed class SaleService(
         if (priceCheck == PriceCheck.TotalOverflow)
             return new(false, "The sale total is too large.");
 
-        if (!await inventory.TryTakeAsync(db, item.Id, item.ShopId, variant?.Id, quantity))
+        if (!await inventory.TryTakeAsync(db, item.Id, item.ShopId, variant?.Id, quantity, ct: ct))
         {
-            var left = await inventory.GetStockAsync(db, item.Id, item.ShopId, variant?.Id);
+            var left = await inventory.GetStockAsync(db, item.Id, item.ShopId, variant?.Id, ct);
 
             return new(false, left is null
                 ? "The selected item no longer exists."
@@ -219,8 +223,10 @@ public sealed class SaleService(
         };
 
         db.Sales.Add(sale);
-        await db.SaveChangesAsync();
-        await tx.CommitAsync();
+        await db.SaveChangesAsync(ct);
+
+        // Not cancellable: once the commit starts, its outcome must not depend on the caller leaving.
+        await tx.CommitAsync(CancellationToken.None);
 
         logger.LogInformation(
             "Shopkeeper {ShopkeeperId} recorded sale {SaleId}: item {ItemId} variant {VariantId} x {Quantity}, shop {ShopId}.",

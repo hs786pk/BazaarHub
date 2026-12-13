@@ -4,10 +4,13 @@ using Microsoft.AspNetCore.Components;
 
 namespace BazaarHub.Components.Pages
 {
-    public partial class MakeSale
+    public partial class MakeSale : IDisposable
     {
         [Inject]
         private ISaleService Sales { get; set; } = default!;
+
+        // Cancelled when the user leaves the page, so in-flight queries stop.
+        private readonly CancellationTokenSource cts = new();
 
         List<Shop> myShops = new();
         List<Item> items = new();
@@ -21,8 +24,23 @@ namespace BazaarHub.Components.Pages
         string? errorMessage;
         string? successMessage;
 
+        public void Dispose()
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
+
         protected override async Task OnInitializedAsync()
-            => myShops = await Sales.GetMyShopsAsync();
+        {
+            try
+            {
+                myShops = await Sales.GetMyShopsAsync(cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // Page was left; nothing to show.
+            }
+        }
 
         async Task LoadItems()
         {
@@ -41,7 +59,14 @@ namespace BazaarHub.Components.Pages
                 return;
             }
 
-            items = await Sales.GetShopItemsAsync(selectedShopId);
+            try
+            {
+                items = await Sales.GetShopItemsAsync(selectedShopId, cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // Page was left.
+            }
         }
 
         async Task LoadVariants()
@@ -50,9 +75,16 @@ namespace BazaarHub.Components.Pages
             successMessage = null;
             selectedVariantId = 0;
 
-            variants = selectedItemId > 0
-                ? await Sales.GetActiveVariantsAsync(selectedShopId, selectedItemId)
-                : new();
+            try
+            {
+                variants = selectedItemId > 0
+                    ? await Sales.GetActiveVariantsAsync(selectedShopId, selectedItemId, cts.Token)
+                    : new();
+            }
+            catch (OperationCanceledException)
+            {
+                // Page was left.
+            }
         }
 
         async Task ConfirmSale()
@@ -64,26 +96,34 @@ namespace BazaarHub.Components.Pages
             var input = quantity?.Trim() ?? "";
             var qty = input.Length is > 0 and <= 10 && int.TryParse(input, out var parsed) ? parsed : 0;
 
-            var result = await Sales.RecordAsync(
-                selectedShopId,
-                selectedItemId,
-                selectedVariantId > 0 ? selectedVariantId : null,
-                qty);
-
-            if (!result.Ok)
+            try
             {
-                errorMessage = result.Message;
-                return;
+                var result = await Sales.RecordAsync(
+                    selectedShopId,
+                    selectedItemId,
+                    selectedVariantId > 0 ? selectedVariantId : null,
+                    qty,
+                    cts.Token);
+
+                if (!result.Ok)
+                {
+                    errorMessage = result.Message;
+                    return;
+                }
+
+                selectedItemId = 0;
+                selectedVariantId = 0;
+                quantity = "";
+
+                await LoadItems();
+
+                // Set after LoadItems so the success message is not cleared by the reload.
+                successMessage = result.Message;
             }
-
-            selectedItemId = 0;
-            selectedVariantId = 0;
-            quantity = "";
-
-            await LoadItems();
-
-            // Set after LoadItems so the success message is not cleared by the reload.
-            successMessage = result.Message;
+            catch (OperationCanceledException)
+            {
+                // Page was left; a sale not yet committed is rolled back by the service.
+            }
         }
     }
 }
