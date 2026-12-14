@@ -1,4 +1,4 @@
-
+```yaml
 name: .NET Temporary Hosting
 
 on:
@@ -26,16 +26,17 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Restore
-        run: dotnet restore BazaarHub.slnx
+        run: dotnet restore BazaarHub/BazaarHub/BazaarHub.csproj
 
       - name: Build
-        run: dotnet build BazaarHub.slnx --no-restore --configuration Release
+        run: dotnet build BazaarHub/BazaarHub/BazaarHub.csproj --no-restore --configuration Release
 
       - name: Publish
-        run: dotnet publish BazaarHub\BazaarHub\BazaarHub.csproj --configuration Release --output ./publish
+        run: dotnet publish BazaarHub/BazaarHub/BazaarHub.csproj --no-restore --configuration Release --output ./publish
 
       - name: Run Application
         run: |
           cd publish
           ASPNETCORE_URLS=http://0.0.0.0:8080 dotnet BazaarHub.dll
         timeout-minutes: 350
+```
