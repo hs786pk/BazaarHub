@@ -2,8 +2,6 @@ name: .NET Temporary Hosting
 
 on:
   workflow_dispatch:
-  push:
-    branches: ["master"]
 
 permissions:
   contents: read
@@ -15,6 +13,28 @@ env:
 jobs:
   build-and-run:
     runs-on: ubuntu-latest
+
+    services:
+      sql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: ${{ secrets.DB_PASSWORD }}
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$MSSQL_SA_PASSWORD\" -Q 'SELECT 1'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      ConnectionStrings__DefaultConnection: "Server=localhost,1433;Database=BazaarHub;User Id=sa;Password=${{ secrets.DB_PASSWORD }};Encrypt=True;TrustServerCertificate=True"
+      Smtp__Host: ${{ secrets.SMTP_HOST }}
+      Smtp__Port: "587"
+      Smtp__Username: ${{ secrets.SMTP_USERNAME }}
+      Smtp__Password: ${{ secrets.SMTP_PASSWORD }}
+      Smtp__FromAddress: ${{ secrets.SMTP_FROM }}
 
     steps:
       - uses: actions/checkout@v4
@@ -30,11 +50,25 @@ jobs:
       - name: Build
         run: dotnet build BazaarHub/BazaarHub.csproj --no-restore --configuration Release
 
+      - name: Apply migrations
+        run: |
+          dotnet tool install --global dotnet-ef --version 10.0.14
+          dotnet ef database update --project BazaarHub/BazaarHub.csproj --configuration Release --no-build
+
       - name: Publish
         run: dotnet publish BazaarHub/BazaarHub.csproj --no-restore --configuration Release --output ./publish
 
-      - name: Run Application
+      - name: Run application with public tunnel
+        timeout-minutes: 340
+        env:
+          AdminProvisioning__Enabled: "true"
+          AdminProvisioning__Email: ${{ secrets.ADMIN_EMAIL }}
+          AdminProvisioning__Password: ${{ secrets.ADMIN_PASSWORD }}
+          ForwardedHeaders__KnownProxies__0: "127.0.0.1"
+          ASPNETCORE_URLS: http://127.0.0.1:8080
         run: |
+          curl -fsSL -o cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x cloudflared
+          ./cloudflared tunnel --url http://127.0.0.1:8080 &
           cd publish
-          ASPNETCORE_URLS=http://0.0.0.0:8080 dotnet BazaarHub.dll
-        timeout-minutes: 350
+          dotnet BazaarHub.dll
