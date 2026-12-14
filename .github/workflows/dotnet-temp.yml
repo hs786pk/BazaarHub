@@ -25,13 +25,13 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Restore
-        run: dotnet restore BazaarHub/BazaarHub/BazaarHub.csproj
+        run: dotnet restore BazaarHub/BazaarHub.csproj
 
       - name: Build
-        run: dotnet build BazaarHub/BazaarHub/BazaarHub.csproj --no-restore --configuration Release
+        run: dotnet build BazaarHub/BazaarHub.csproj --no-restore --configuration Release
 
       - name: Publish
-        run: dotnet publish BazaarHub/BazaarHub/BazaarHub.csproj --no-restore --configuration Release --output ./publish
+        run: dotnet publish BazaarHub/BazaarHub.csproj --no-restore --configuration Release --output ./publish
 
       - name: Run Application
         run: |
